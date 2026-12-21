@@ -37,7 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let notice = Notice()
     private var gate = NoticeGate()
-    private var pendingNotice: DispatchWorkItem?
+    private var volumeGate = VolumeGate()
+    private var pendingSettled: DispatchWorkItem?
     private var wasPaused: Bool?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -195,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func evaluate() {
         let devices = Audio.inputDevices()
         var state = State.current(devices)
+        volumeGate.observe(connected: devices.map(\.uid))
 
         // Pausing and resuming are the user's own doing, not news.
         if state.isPaused != wasPaused {
@@ -208,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .hold:
             // Possibly just a headset changing codec: change nothing yet.
             lookAgainSoon()
-            pendingNotice?.cancel()
+            pendingSettled?.cancel()
             refreshIcon(state)
             return
         case .end:
@@ -224,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         armExpiry()
         refreshIcon(state)
-        proposeNotice()
+        whenSettled()
 
         let decision = decide(state)
 
@@ -280,26 +282,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         expiry = timer
     }
 
-    // MARK: Notices
+    // MARK: Once settled
 
     // Waits for things to be quiet and looks again, so a change that is undone
-    // or redone on the way is announced once or not at all.
-    private func proposeNotice() {
-        pendingNotice?.cancel()
+    // or redone on the way counts once or not at all.
+    private func whenSettled() {
+        pendingSettled?.cancel()
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self,
-                  let decision = settledDecision(State.current(Audio.inputDevices())),
-                  self.gate.shouldAnnounce(decision),
-                  let mic = decision.mic else {
-                return
-            }
+            let devices = Audio.inputDevices()
+            let state = State.current(devices)
 
-            self.announce(L10n.notice(mic.name, decision.reason))
+            self?.applyVolume(state, devices: devices)
+            self?.announceChange(state)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
-        pendingNotice = work
+        pendingSettled = work
     }
+
+    private func applyVolume(_ state: State, devices: [AudioDevice]) {
+        guard !state.isPaused,
+              let uid = volumeGate.settle(on: state.currentMic?.uid),
+              let volume = Prefs.volumes[uid],
+              let device = devices.first(where: { $0.uid == uid }) else {
+            return
+        }
+
+        if !Audio.setInputVolume(volume, device.id) {
+            NSLog("MicPinPlus: failed to restore the input volume of \(device.name)")
+        }
+    }
+
+    private func announceChange(_ state: State) {
+        guard let decision = settledDecision(state), gate.shouldAnnounce(decision), let mic = decision.mic else {
+            return
+        }
+
+        announce(L10n.notice(mic.name, decision.reason))
+    }
+
+    // MARK: Notices
 
     private func announce(_ text: String) {
         if Prefs.showsNotices {
@@ -345,9 +367,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
 
         let devices = Audio.inputDevices()
-        let model = MenuModel(state: State.current(devices), devices: devices,
+        let state = State.current(devices)
+        let current = devices.first { $0.uid == state.currentMic?.uid }
+        let model = MenuModel(state: state, devices: devices,
                               isOriginalRunning: !BundleID.running(BundleID.original).isEmpty,
-                              shortcut: isShortcutTaken ? nil : Prefs.hotKey?.display)
+                              shortcut: isShortcutTaken ? nil : Prefs.hotKey?.display,
+                              volume: current.flatMap { Audio.inputVolume($0.id) })
 
         menuItems(model, menuActions()).forEach(menu.addItem)
     }
@@ -398,6 +423,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             quit: {
                 NSApp.terminate(nil)
+            },
+            setVolume: { volume, mic in
+                guard let device = Audio.inputDevices().first(where: { $0.uid == mic.uid }),
+                      Audio.setInputVolume(volume, device.id) else {
+                    return
+                }
+
+                Prefs.volumes[mic.uid] = volume
             }
         )
     }

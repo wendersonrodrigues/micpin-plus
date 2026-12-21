@@ -638,6 +638,31 @@ func settledDecision(_ state: State) -> Decision? {
     return Decision(mic: current, reason: .nothingAvailable)
 }
 
+/// Says when a saved input volume is due: once per activation of a mic. Never
+/// otherwise, so a gain that a call app adjusts afterwards stays adjusted.
+struct VolumeGate {
+    private var active: String?
+
+    /// Call on every evaluation. A mic that went away counts as a new
+    /// activation when it is back.
+    mutating func observe(connected: [String]) {
+        if let active, !connected.contains(active) {
+            self.active = nil
+        }
+    }
+
+    /// Call once things are quiet. Returns the mic whose volume is due.
+    mutating func settle(on uid: String?) -> String? {
+        guard let uid, uid != active else {
+            return nil
+        }
+
+        active = uid
+
+        return uid
+    }
+}
+
 /// Lets a notice through only when the mic or the reason for it has changed.
 struct NoticeGate {
     private var last: (mic: String?, reason: String)?

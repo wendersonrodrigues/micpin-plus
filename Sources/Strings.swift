@@ -20,6 +20,10 @@ enum L10n {
     static var microphone: String { t("Microfone", "Microphone") }
     static var noInputDevices: String { t("Nenhuma entrada encontrada", "No input devices found") }
     static var useAsPreferred: String { t("Usar como preferido", "Use as preferred") }
+    static var inputVolume: String { t("Volume de entrada", "Input volume") }
+    static var volumeUnsupported: String {
+        t("Volume não ajustável neste microfone", "This mic’s volume cannot be changed")
+    }
     static var useForHour: String { t("Usar por 1 hora", "Use for 1 hour") }
     static var useUntilDisconnect: String { t("Usar até desconectar", "Use until disconnected") }
     static var neverUse: String { t("Nunca usar automaticamente", "Never use automatically") }

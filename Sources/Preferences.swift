@@ -12,6 +12,7 @@ enum Prefs {
     private static let overrideKey = "override"
     private static let hotKeyKey = "hotKey"
     private static let noticesKey = "notices"
+    private static let volumesKey = "volumes"
 
     static var isPaused: Bool {
         get { UserDefaults.standard.bool(forKey: pausedKey) }
@@ -26,6 +27,12 @@ enum Prefs {
     static var showsNotices: Bool {
         get { UserDefaults.standard.object(forKey: noticesKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: noticesKey) }
+    }
+
+    /// Input volume by mic UID, as the user last set it here.
+    static var volumes: [String: Float] {
+        get { load(volumesKey) ?? [:] }
+        set { store(newValue, volumesKey) }
     }
 
     static var rules: [Rule] {

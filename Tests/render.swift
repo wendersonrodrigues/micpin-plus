@@ -62,7 +62,7 @@ struct Render {
                                 mic: DeviceRef(uid: "fifine", name: "fifine Microphone"))]
 
         return [
-            MenuModel(state: headsetState(), devices: devices, shortcut: HotKey.standard.display),
+            MenuModel(state: headsetState(), devices: devices, shortcut: HotKey.standard.display, volume: 0.6),
             MenuModel(state: speakers, devices: devices),
             MenuModel(state: unplugged, devices: devices, isOriginalRunning: true),
         ]
@@ -88,7 +88,7 @@ struct Render {
         return [
             MenuModel(state: headsetState(), devices: devices, shortcut: HotKey.standard.display),
             MenuModel(state: away, devices: devices, shortcut: HotKey.standard.display),
-            MenuModel(state: timed, devices: devices),
+            MenuModel(state: timed, devices: devices, volume: 1),
             MenuModel(state: alone, devices: [devices[0]], shortcut: HotKey.standard.display),
         ]
     }

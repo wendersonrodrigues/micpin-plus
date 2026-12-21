@@ -731,6 +731,65 @@ test("the wanted mic is missing for the override, the rule or the first reserve"
     expect(state(mics: [builtIn], reserve: []).isWantedMicMissing, false)
 }
 
+// MARK: - VolumeGate
+
+test("the volume is due at launch and not on rechecks") {
+    var gate = VolumeGate()
+
+    expect(gate.settle(on: builtIn.uid), builtIn.uid)
+    gate.observe(connected: [builtIn.uid])
+    expect(gate.settle(on: builtIn.uid), nil)
+}
+
+test("a gain changed by a call app afterwards is left alone") {
+    var gate = VolumeGate()
+    _ = gate.settle(on: fifine.uid)
+
+    // Nothing about the mic changes, however often things are re-evaluated.
+    for _ in 0..<5 {
+        gate.observe(connected: [fifine.uid, builtIn.uid])
+        expect(gate.settle(on: fifine.uid), nil)
+    }
+}
+
+test("each change of mic is a new activation") {
+    var gate = VolumeGate()
+    _ = gate.settle(on: builtIn.uid)
+
+    expect(gate.settle(on: fifine.uid), fifine.uid)
+    expect(gate.settle(on: builtIn.uid), builtIn.uid)
+}
+
+test("a dispute that ends where it began does not reapply") {
+    var gate = VolumeGate()
+    _ = gate.settle(on: builtIn.uid)
+
+    // The other mic was never the settled one.
+    gate.observe(connected: [builtIn.uid, airPods.uid])
+    gate.observe(connected: [builtIn.uid, airPods.uid])
+
+    expect(gate.settle(on: builtIn.uid), nil)
+}
+
+test("a mic that disappeared and came back is due again") {
+    var gate = VolumeGate()
+    _ = gate.settle(on: fifine.uid)
+    gate.observe(connected: [builtIn.uid])
+    gate.observe(connected: [builtIn.uid, fifine.uid])
+
+    expect(gate.settle(on: fifine.uid), fifine.uid)
+    expect(gate.settle(on: fifine.uid), nil)
+}
+
+test("another mic coming and going changes nothing") {
+    var gate = VolumeGate()
+    _ = gate.settle(on: builtIn.uid)
+    gate.observe(connected: [builtIn.uid])
+    expect(gate.settle(on: nil), nil)
+
+    expect(gate.settle(on: builtIn.uid), nil)
+}
+
 // MARK: - Persistence and strings
 
 test("rules and overrides survive encoding") {

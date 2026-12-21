@@ -9,6 +9,8 @@ struct MenuModel {
     var isOriginalRunning = false
     /// The shortcut as shown, when it is registered.
     var shortcut: String?
+    /// Of the mic in use; nil when it cannot be adjusted.
+    var volume: Float?
 }
 
 struct MenuActions {
@@ -24,6 +26,7 @@ struct MenuActions {
     var openSettings: () -> Void = {}
     var openSoundSettings: () -> Void = {}
     var quit: () -> Void = {}
+    var setVolume: (Float, Mic) -> Void = { _, _ in }
 }
 
 /// A menu item that carries what it does.
@@ -80,6 +83,10 @@ func menuItems(_ model: MenuModel, _ actions: MenuActions) -> [NSMenuItem] {
                                 run: actions.returnToAutomatic))
     }
 
+    if let current = state.currentMic {
+        items.append(volumeItem(current, volume: model.volume, width: width, actions: actions))
+    }
+
     items.append(.separator())
     items.append(viewItem(SectionHeaderView(title: header, width: width)))
 
@@ -133,6 +140,18 @@ private func viewItem(_ view: NSView) -> NSMenuItem {
     let item = NSMenuItem()
     item.isEnabled = false
     item.view = view
+
+    return item
+}
+
+private func volumeItem(_ mic: Mic, volume: Float?, width: CGFloat, actions: MenuActions) -> NSMenuItem {
+    guard let volume else {
+        return viewItem(SectionHeaderView(title: L10n.volumeUnsupported, width: width,
+                                          font: Style.subtitleFont))
+    }
+
+    let item = NSMenuItem()
+    item.view = VolumeRowView(volume: volume, width: width) { actions.setVolume($0, mic) }
 
     return item
 }
@@ -414,9 +433,12 @@ func drawSymbol(_ name: String, at centre: NSPoint, size pointSize: CGFloat, col
 
 final class SectionHeaderView: NSView {
     private let title: String
+    private let font: NSFont
 
-    init(title: String, width: CGFloat) {
+    init(title: String, width: CGFloat,
+         font: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)) {
         self.title = title
+        self.font = font
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.headerHeight))
 
         setAccessibilityElement(true)
@@ -428,8 +450,7 @@ final class SectionHeaderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         drawLabel(title, x: Style.inset, midY: bounds.midY - 1, maxWidth: bounds.width - 2 * Style.inset,
-                  colour: .secondaryLabelColor,
-                  font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold))
+                  colour: .secondaryLabelColor, font: font)
     }
 }
 
@@ -582,6 +603,48 @@ final class ActionRowView: HighlightingRowView {
             drawLabel(shortcut, x: bounds.width - Style.inset - width, midY: bounds.midY,
                       maxWidth: width, colour: .secondaryLabelColor)
         }
+    }
+}
+
+/// The input volume of the mic in use. Dragging keeps the menu open.
+final class VolumeRowView: NSView {
+    private let onChange: (Float) -> Void
+    private let slider = NSSlider()
+
+    init(volume: Float, width: CGFloat, onChange: @escaping (Float) -> Void) {
+        self.onChange = onChange
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.rowHeight))
+
+        let x = Style.inset + Style.quickBadge + Style.gap
+        slider.minValue = 0
+        slider.maxValue = 1
+        slider.doubleValue = Double(volume)
+        slider.isContinuous = true
+        slider.controlSize = .small
+        slider.target = self
+        slider.action = #selector(moved)
+        slider.frame = NSRect(x: x, y: (bounds.height - 20) / 2, width: width - x - Style.inset, height: 20)
+        slider.setAccessibilityLabel(L10n.inputVolume)
+        addSubview(slider)
+        describe()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawSymbol("mic.fill", at: NSPoint(x: Style.inset + Style.quickBadge / 2, y: bounds.midY), size: 13,
+                   colour: .secondaryLabelColor)
+    }
+
+    private func describe() {
+        let percent = "\(Int((slider.doubleValue * 100).rounded()))%"
+        slider.setAccessibilityValueDescription(percent)
+        slider.toolTip = "\(L10n.inputVolume): \(percent)"
+    }
+
+    @objc private func moved() {
+        describe()
+        onChange(slider.floatValue)
     }
 }
 

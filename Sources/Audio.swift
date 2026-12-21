@@ -140,7 +140,7 @@ enum Audio {
         }
 
         return ids.compactMap { id in
-            guard hasInputChannels(id) else {
+            guard inputChannelCount(id) > 0 else {
                 return nil
             }
 
@@ -154,6 +154,67 @@ enum Audio {
                                modelUID: stringProperty(id, kAudioDevicePropertyModelUID) ?? "",
                                relatedUIDs: relatedUIDs(id))
         }
+    }
+
+    // Volume is a plain property: reading or writing it starts no audio IO.
+
+    /// 0...1, or nil when the device offers no adjustable input volume.
+    static func inputVolume(_ id: AudioDeviceID) -> Float? {
+        let values = volumeElements(id).compactMap { element -> Float? in
+            var addr = volumeAddress(element)
+            var value: Float32 = 0
+            var size = UInt32(MemoryLayout<Float32>.size)
+
+            guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr else {
+                return nil
+            }
+
+            return value
+        }
+
+        return values.max()
+    }
+
+    @discardableResult
+    static func setInputVolume(_ volume: Float, _ id: AudioDeviceID) -> Bool {
+        let elements = volumeElements(id)
+        var succeeded = !elements.isEmpty
+
+        for element in elements {
+            var addr = volumeAddress(element)
+            var value = Float32(min(max(volume, 0), 1))
+            let status = AudioObjectSetPropertyData(id, &addr, 0, nil,
+                                                    UInt32(MemoryLayout<Float32>.size), &value)
+            succeeded = succeeded && status == noErr
+        }
+
+        return succeeded
+    }
+
+    private static func volumeAddress(_ element: AudioObjectPropertyElement) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                   mScope: kAudioObjectPropertyScopeInput, mElement: element)
+    }
+
+    // The main control where there is one; some USB mics only have per-channel
+    // controls.
+    private static func volumeElements(_ id: AudioDeviceID) -> [AudioObjectPropertyElement] {
+        func isSettable(_ element: AudioObjectPropertyElement) -> Bool {
+            var addr = volumeAddress(element)
+            var settable: DarwinBoolean = false
+
+            return AudioObjectHasProperty(id, &addr)
+                && AudioObjectIsPropertySettable(id, &addr, &settable) == noErr
+                && settable.boolValue
+        }
+
+        if isSettable(kAudioObjectPropertyElementMain) {
+            return [kAudioObjectPropertyElementMain]
+        }
+
+        let channels = inputChannelCount(id)
+
+        return channels == 0 ? [] : (1...channels).filter(isSettable)
     }
 
     // Read only: the output tells which headset is in use, and is never set.
@@ -227,12 +288,12 @@ enum Audio {
         return value
     }
 
-    private static func hasInputChannels(_ id: AudioDeviceID) -> Bool {
+    private static func inputChannelCount(_ id: AudioDeviceID) -> UInt32 {
         var addr = address(kAudioDevicePropertyStreamConfiguration, scope: kAudioObjectPropertyScopeInput)
         var size: UInt32 = 0
 
         guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else {
-            return false
+            return 0
         }
 
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: Int(size),
@@ -240,12 +301,12 @@ enum Audio {
         defer { buffer.deallocate() }
 
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, buffer) == noErr else {
-            return false
+            return 0
         }
 
         let list = UnsafeMutableAudioBufferListPointer(buffer.assumingMemoryBound(to: AudioBufferList.self))
 
-        return list.contains { $0.mNumberChannels > 0 }
+        return list.reduce(0) { $0 + $1.mNumberChannels }
     }
 
     static func addSystemListener(_ selector: AudioObjectPropertySelector,
