@@ -363,7 +363,18 @@ test("no override is kept as is") {
 test("a timed override ends at its date and survives a disconnect") {
     expect(run([state(mics: [builtIn], at: 10), state(mics: [builtIn], at: 100), state(at: 3599), state(at: 3600)],
                override: hour(airPods)),
-           [.keep, .keep, .keep, .end])
+           [.hold, .keep, .keep, .end])
+}
+
+test("a timed override holds through a codec flicker before suspending") {
+    expect(run([state(mics: [builtIn]), state(mics: [builtIn], at: 0.4), state(at: 0.6),
+                state(mics: [builtIn], at: 5), state(mics: [builtIn], at: 6), state(mics: [builtIn], at: 7)],
+               override: hour(airPods)),
+           [.hold, .hold, .keep, .hold, .keep, .keep])
+}
+
+test("a timed override expires even while its mic is missing") {
+    expect(run([state(mics: [builtIn], at: 3600)], override: hour(airPods)), [.end])
 }
 
 test("a quick override ends when the output stays changed") {
@@ -457,6 +468,137 @@ test("a new end time for a temporary choice is not announced") {
     expect(gate.shouldAnnounce(Decision(mic: airPods, reason: .temporary(until: start + 60))), false)
 }
 
+// MARK: - Editing the lists
+
+test("saving a rule replaces by exact output UID only") {
+    let namesake = Output(uid: "CC:output", name: "Soundcore", transport: .bluetooth)
+    var rules = savingRule(rule(soundcoreOut, builtIn), in: [])
+    rules = savingRule(rule(namesake, fifine), in: rules)
+    expect(rules, [rule(soundcoreOut, builtIn), rule(namesake, fifine)])
+
+    rules = savingRule(rule(soundcoreOut, iPhone), in: rules)
+    expect(rules, [rule(soundcoreOut, iPhone), rule(namesake, fifine)])
+}
+
+test("deleting a rule removes every match by UID or name") {
+    let namesake = Output(uid: "CC:output", name: "Soundcore", transport: .bluetooth)
+    let rules = [rule(soundcoreOut, builtIn), rule(namesake, fifine), rule(airPodsOut, iPhone)]
+
+    expect(removingRules(for: soundcoreOut, from: rules), [rule(airPodsOut, iPhone)])
+    expect(state(output: soundcoreOut) { $0.rules = removingRules(for: soundcoreOut, from: rules) }.rule, nil)
+}
+
+test("a mic is in the reserve, unlisted or blocked") {
+    var lists = MicLists(reserve: [ref(builtIn), ref(fifine)], blocked: [])
+
+    lists.set(.blocked, for: ref(fifine), in: everyMic)
+    expect(lists, MicLists(reserve: [ref(builtIn)], blocked: [ref(fifine)]))
+    expect(lists.state(of: ref(fifine), in: everyMic), .blocked)
+
+    lists.set(.reserve, for: ref(fifine), in: everyMic)
+    expect(lists, MicLists(reserve: [ref(builtIn), ref(fifine)], blocked: []))
+
+    lists.set(.reserve, for: ref(builtIn), in: everyMic)
+    expect(lists.reserve, [ref(builtIn), ref(fifine)])
+
+    lists.set(.unlisted, for: ref(builtIn), in: everyMic)
+    expect(lists.reserve, [ref(fifine)])
+}
+
+test("an entry with an old UID is recognised by name") {
+    var lists = MicLists(reserve: [DeviceRef(uid: "old-port", name: fifine.name)], blocked: [])
+
+    expect(lists.state(of: ref(fifine), in: everyMic), .reserve)
+    lists.promote(ref(fifine), in: everyMic)
+    expect(lists.reserve, [ref(fifine)])
+}
+
+test("promote puts a mic first, once") {
+    var lists = MicLists(reserve: [ref(builtIn), ref(fifine)], blocked: [])
+    lists.promote(ref(fifine), in: everyMic)
+    lists.promote(ref(iPhone), in: everyMic)
+
+    expect(lists.reserve, [ref(iPhone), ref(fifine), ref(builtIn)])
+}
+
+test("moving follows the table's drop row") {
+    var lists = MicLists(reserve: [ref(builtIn), ref(fifine), ref(iPhone)], blocked: [])
+    lists.move(from: 0, to: 3)
+    expect(lists.reserve, [ref(fifine), ref(iPhone), ref(builtIn)])
+
+    lists.move(from: 2, to: 0)
+    expect(lists.reserve, [ref(builtIn), ref(fifine), ref(iPhone)])
+
+    lists.move(from: 9, to: 0)
+    expect(lists.reserve.count, 3)
+}
+
+test("the table lists the reserve, then the rest, then unplugged blocked mics") {
+    let lists = MicLists(reserve: [ref(airPods), ref(builtIn)], blocked: [ref(fifine), ref(soundcore)])
+    let rows = micRows(lists, mics: [builtIn, fifine, iPhone])
+
+    expect(rows, [MicRow(ref: ref(airPods), isConnected: false, state: .reserve),
+                  MicRow(ref: ref(builtIn), isConnected: true, state: .reserve),
+                  MicRow(ref: ref(fifine), isConnected: true, state: .blocked),
+                  MicRow(ref: ref(iPhone), isConnected: true, state: .unlisted),
+                  MicRow(ref: ref(soundcore), isConnected: false, state: .blocked)])
+}
+
+test("the first run reserves the built-in mic") {
+    expect(defaultReserve([airPods, builtIn]), [ref(builtIn)])
+    expect(defaultReserve([airPods]), [])
+}
+
+// MARK: - User actions
+
+test("choosing with a headset saves its rule and unpauses") {
+    var s = state {
+        $0.isPaused = true
+        $0.override = untilDisconnect(airPods)
+    }
+    s.choose(fifine)
+
+    expect(s.rules, [rule(soundcoreOut, fifine)])
+    expect(s.reserve, [ref(builtIn)])
+    expect(s.override, nil)
+    expect(s.isPaused, false)
+    expect(s.lastManual, [soundcoreOut.uid: ref(fifine)])
+}
+
+test("choosing on the speakers moves the mic to the top of the reserve") {
+    var s = state(output: speakers)
+    s.choose(fifine)
+
+    expect(s.rules, [])
+    expect(s.reserve, [ref(fifine), ref(builtIn)])
+    expect(s.lastManual, [speakers.uid: ref(fifine)])
+}
+
+test("choosing a blocked mic on the speakers keeps it blocked") {
+    var s = state(output: speakers) { $0.blocked = [ref(fifine)] }
+    s.choose(fifine)
+
+    expect(s.blocked, [ref(fifine)])
+    expect(s.reserve, [ref(builtIn)])
+    expect(decide(s), Decision(mic: fifine, reason: .untilDisconnect))
+}
+
+test("blocking a mic drops the override that uses it") {
+    var s = state { $0.override = untilDisconnect(airPods) }
+    s.setListState(.blocked, for: ref(airPods))
+
+    expect(s.override, nil)
+    expect(s.blocked, [ref(airPods)])
+}
+
+test("the wanted mic is missing for the override, the rule or the first reserve") {
+    expect(state().isWantedMicMissing, false)
+    expect(state(mics: [builtIn]) { $0.override = hour(airPods) }.isWantedMicMissing, true)
+    expect(state(mics: [builtIn]) { $0.rules = [rule(soundcoreOut, fifine)] }.isWantedMicMissing, true)
+    expect(state(mics: [builtIn], reserve: [fifine, builtIn]).isWantedMicMissing, true)
+    expect(state(mics: [builtIn], reserve: []).isWantedMicMissing, false)
+}
+
 // MARK: - Persistence and strings
 
 test("rules and overrides survive encoding") {
@@ -468,10 +610,14 @@ test("rules and overrides survive encoding") {
 }
 
 test("Portuguese is the default language and English the alternative") {
-    expect(L10n.holding("MacBook"), "Mantendo MacBook")
+    expect(L10n.microphoneWith("Soundcore"), "Microfone com Soundcore")
     L10n.language = .en
-    expect(L10n.holding("MacBook"), "Holding MacBook")
+    expect(L10n.microphoneWith("Soundcore"), "Microphone with Soundcore")
     L10n.language = .ptBR
+}
+
+test("time left is rounded up to whole minutes") {
+    expect(L10n.remaining(.until(start + 2461), now: start), "Faltam 42 min")
 }
 
 // MARK: - Result

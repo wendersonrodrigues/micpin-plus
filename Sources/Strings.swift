@@ -17,42 +17,92 @@ enum L10n {
 
     // MARK: Menu
 
-    static var appOff: String { t("MicPin+ desativado", "MicPin+ is off") }
-    static var chooseMicrophone: String { t("Escolha um microfone", "Choose a microphone") }
-    static var yourMicrophone: String { t("Seu microfone", "Your microphone") }
-    static var inputDevice: String { t("Dispositivo de entrada", "Input device") }
+    static var microphone: String { t("Microfone", "Microphone") }
     static var noInputDevices: String { t("Nenhuma entrada encontrada", "No input devices found") }
-    static var openAtLogin: String { t("Abrir ao iniciar sessão", "Open at login") }
+    static var useAsPreferred: String { t("Usar como preferido", "Use as preferred") }
+    static var neverUse: String { t("Nunca usar automaticamente", "Never use automatically") }
+    static var quitOriginal: String { t("Encerrar o MicPin original", "Quit the original MicPin") }
+    static var appEnabled: String { t("MicPin+ ativo", "MicPin+ on") }
+    static var appSettings: String { t("Ajustes do MicPin+…", "MicPin+ Settings…") }
     static var soundSettings: String { t("Ajustes de Som…", "Sound Settings…") }
     static var quit: String { t("Encerrar MicPin+", "Quit MicPin+") }
-    static var pinned: String { t("fixado", "pinned") }
-    static var notPinned: String { t("não fixado", "not pinned") }
-    static var loginItemFailed: String {
-        t("Não foi possível alterar o item de início", "Couldn’t change the login item")
+    static var inUse: String { t("em uso", "in use") }
+    static var notInUse: String { t("não está em uso", "not in use") }
+
+    static func microphoneWith(_ output: String) -> String {
+        t("Microfone com \(output)", "Microphone with \(output)")
     }
 
-    static func unplugged(_ name: String) -> String {
-        t("\(name) está desconectado", "\(name) is unplugged")
+    static func alwaysUseWith(_ output: String) -> String {
+        t("Usar sempre com \(output)", "Always use with \(output)")
     }
 
-    static func holding(_ name: String) -> String {
-        t("Mantendo \(name)", "Holding \(name)")
+    static func deleteRule(_ output: String) -> String {
+        t("Apagar regra do \(output)", "Delete the rule for \(output)")
     }
 
     static func notConnected(_ name: String) -> String {
         t("\(name) (não conectado)", "\(name) (not connected)")
     }
 
+    // MARK: Settings
+
+    static var settingsTitle: String { t("Ajustes do MicPin+", "MicPin+ Settings") }
+    static var languageLabel: String { t("Idioma:", "Language:") }
+    static var openAtLogin: String { t("Abrir ao iniciar sessão", "Open at login") }
+    static var microphonesLabel: String { t("Microfones", "Microphones") }
+    static var microphonesHint: String {
+        t("Sem regra para o fone, vale o primeiro da reserva que estiver conectado. Arraste para ordenar.",
+          "Without a rule for the headset, the first connected reserve mic is used. Drag to reorder.")
+    }
+    static var inReserve: String { t("Na reserva", "In reserve") }
+    static var unlisted: String { t("Fora da lista", "Not in list") }
+    static var neverUseShort: String { t("Nunca usar", "Never use") }
+    static var loginItemFailed: String {
+        t("Não foi possível alterar o item de início", "Couldn’t change the login item")
+    }
+
+    // MARK: Reasons and overrides
+
+    static func reason(_ reason: Reason) -> String {
+        switch reason {
+        case .paused: return t("MicPin+ pausado", "MicPin+ paused")
+        case .quickSwitch: return t("Troca rápida", "Quick switch")
+        case .temporary: return t("Uso temporário", "Temporary use")
+        case .untilDisconnect: return t("Até desconectar", "Until disconnected")
+        case .rule(let output): return t("Regra do \(output)", "Rule for \(output)")
+        case .reserve: return t("Lista de reserva", "Reserve list")
+        case .blockedFallback: return t("Microfone atual bloqueado", "Current mic is blocked")
+        case .nothingAvailable: return t("Escolhido pelo macOS", "Chosen by macOS")
+        }
+    }
+
+    /// What is left of an override.
+    static func remaining(_ kind: Override.Kind, now: Date) -> String {
+        switch kind {
+        case .quick:
+            return reason(.quickSwitch)
+        case .untilDisconnect:
+            return reason(.untilDisconnect)
+        case .until(let end):
+            let minutes = max(0, Int((end.timeIntervalSince(now) / 60).rounded(.up)))
+            return t("Faltam \(minutes) min", "\(minutes) min left")
+        }
+    }
+
     // MARK: --status
 
-    static var statusPinned: String { t("fixado", "pinned") }
-    static var statusConnected: String { t("conectado", "connected") }
+    static var statusOutput: String { t("saída atual", "current output") }
+    static var statusInput: String { t("entrada atual", "current input") }
+    static var statusRule: String { t("regra aplicada", "applied rule") }
+    static var statusReason: String { t("motivo", "reason") }
+    static var statusOverride: String { t("troca ativa", "active override") }
+    static var statusReserve: String { t("reserva", "reserve") }
+    static var statusBlocked: String { t("nunca usar", "never use") }
     static var statusPaused: String { t("pausado", "paused") }
-    static var statusDefaultInput: String { t("entrada padrão", "default input") }
-    static var statusHolding: String { t("mantendo", "holding") }
     static var statusRunning: String { t("em execução", "running") }
     static var statusInputs: String { t("entradas", "inputs") }
-    static var nothing: String { t("(nada)", "(nothing)") }
+    static var none: String { t("(nenhum)", "(none)") }
     static var unknown: String { t("desconhecida", "unknown") }
 
     static func yesNo(_ value: Bool) -> String {

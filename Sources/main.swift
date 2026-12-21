@@ -5,22 +5,29 @@ L10n.language = Prefs.language
 
 if CommandLine.arguments.contains("--status") {
     let devices = Audio.inputDevices()
-    let currentID = Audio.defaultInputID
-    let current = devices.first { $0.id == currentID }?.name ?? L10n.unknown
+    let state = State.current(devices)
+    let decision = decide(state)
 
-    let pinned = Prefs.pinnedUID.flatMap { uid in devices.first { $0.uid == uid } }
-        ?? Prefs.pinnedName.flatMap { name in devices.first { $0.name == name } }
-    let isHolding = !Prefs.isPaused && pinned != nil && currentID == pinned?.id
-    let isRunning = !NSRunningApplication.runningApplications(
-        withBundleIdentifier: "io.github.wendersonrodrigues.micpinplus").isEmpty
+    func names(_ refs: [DeviceRef]) -> String {
+        refs.isEmpty ? L10n.none : refs.map(\.name).joined(separator: ", ")
+    }
+
+    var active = L10n.none
+
+    if let override = state.override {
+        active = "\(override.mic.name) (\(L10n.remaining(override.kind, now: state.now)))"
+    }
 
     let rows = [
-        (L10n.statusPinned, Prefs.pinnedName ?? L10n.nothing),
-        (L10n.statusConnected, L10n.yesNo(pinned != nil)),
-        (L10n.statusPaused, L10n.yesNo(Prefs.isPaused)),
-        (L10n.statusDefaultInput, current),
-        (L10n.statusHolding, L10n.yesNo(isHolding)),
-        (L10n.statusRunning, L10n.yesNo(isRunning)),
+        (L10n.statusOutput, state.output?.name ?? L10n.unknown),
+        (L10n.statusInput, state.currentMic?.name ?? L10n.unknown),
+        (L10n.statusRule, state.rule.map { "\($0.output.name) → \($0.mic.name)" } ?? L10n.none),
+        (L10n.statusReason, L10n.reason(decision.reason)),
+        (L10n.statusOverride, active),
+        (L10n.statusReserve, names(state.reserve)),
+        (L10n.statusBlocked, names(state.blocked)),
+        (L10n.statusPaused, L10n.yesNo(state.isPaused)),
+        (L10n.statusRunning, L10n.yesNo(!BundleID.running(BundleID.app).isEmpty)),
     ]
 
     for (label, value) in rows {
@@ -30,7 +37,7 @@ if CommandLine.arguments.contains("--status") {
     print("\(L10n.statusInputs):")
 
     for device in devices {
-        print("  \(device.id == currentID ? "*" : " ") \(device.name)")
+        print("  \(device.uid == state.currentMicUID ? "*" : " ") \(device.name)")
     }
 
     exit(0)
@@ -57,6 +64,11 @@ if CommandLine.arguments.contains("--unregister-login-item") {
         print("login item removal failed: \(error.localizedDescription)")
         exit(1)
     }
+}
+
+// A second copy would only fight the first over the input.
+if BundleID.running(BundleID.app).contains(where: { $0.processIdentifier != getpid() }) {
+    exit(0)
 }
 
 let app = NSApplication.shared

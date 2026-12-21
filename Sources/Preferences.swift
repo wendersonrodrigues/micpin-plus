@@ -3,22 +3,13 @@ import Foundation
 // MARK: - Preferences
 
 enum Prefs {
-    private static let pinnedUIDKey = "pinnedInputUID"
-    private static let pinnedNameKey = "pinnedInputName"
     private static let pausedKey = "paused"
     private static let languageKey = "language"
-
-    static var pinnedUID: String? {
-        get { UserDefaults.standard.string(forKey: pinnedUIDKey) }
-        set { UserDefaults.standard.set(newValue, forKey: pinnedUIDKey) }
-    }
-
-    // Kept as a fallback: a receiver can come back with a different UID after a
-    // firmware update or a different USB port, but the name stays the same.
-    static var pinnedName: String? {
-        get { UserDefaults.standard.string(forKey: pinnedNameKey) }
-        set { UserDefaults.standard.set(newValue, forKey: pinnedNameKey) }
-    }
+    private static let rulesKey = "rules"
+    private static let reserveKey = "reserve"
+    private static let blockedKey = "blocked"
+    private static let lastManualKey = "lastManual"
+    private static let overrideKey = "override"
 
     static var isPaused: Bool {
         get { UserDefaults.standard.bool(forKey: pausedKey) }
@@ -28,5 +19,55 @@ enum Prefs {
     static var language: Language {
         get { UserDefaults.standard.string(forKey: languageKey).flatMap(Language.init) ?? .ptBR }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: languageKey) }
+    }
+
+    static var rules: [Rule] {
+        get { load(rulesKey) ?? [] }
+        set { store(newValue, rulesKey) }
+    }
+
+    /// nil until the first run has filled it, which is not the same as the user
+    /// having emptied it.
+    static var reserve: [DeviceRef]? {
+        get { load(reserveKey) }
+        set { store(newValue, reserveKey) }
+    }
+
+    static var blocked: [DeviceRef] {
+        get { load(blockedKey) ?? [] }
+        set { store(newValue, blockedKey) }
+    }
+
+    static var lastManual: [String: DeviceRef] {
+        get { load(lastManualKey) ?? [:] }
+        set { store(newValue, lastManualKey) }
+    }
+
+    static var override: Override? {
+        get { load(overrideKey) }
+        set { store(newValue, overrideKey) }
+    }
+
+    /// Writes back everything a user action can change.
+    static func save(_ state: State) {
+        isPaused = state.isPaused
+        rules = state.rules
+        reserve = state.reserve
+        blocked = state.blocked
+        lastManual = state.lastManual
+        override = state.override
+    }
+
+    private static func load<T: Decodable>(_ key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    private static func store<T: Encodable>(_ value: T?, _ key: String) {
+        guard let value, let data = try? JSONEncoder().encode(value) else {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
+
+        UserDefaults.standard.set(data, forKey: key)
     }
 }

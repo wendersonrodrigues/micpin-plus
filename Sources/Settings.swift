@@ -1,0 +1,231 @@
+import AppKit
+import ServiceManagement
+
+/// What the settings window reads and changes.
+struct SettingsActions {
+    var state: () -> State
+    var apply: (State) -> Void = { _ in }
+    var languageChanged: () -> Void = {}
+}
+
+final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+
+    private let actions: SettingsActions
+    private var table = NSTableView()
+    private var state: State
+    private var rows: [MicRow] = []
+
+    private static let width: CGFloat = 480
+    private static let dragType = NSPasteboard.PasteboardType("io.github.wendersonrodrigues.micpinplus.row")
+    private static let states: [MicListState] = [.reserve, .unlisted, .blocked]
+
+    init(_ actions: SettingsActions) {
+        self.actions = actions
+        self.state = actions.state()
+        super.init()
+
+        window.isReleasedWhenClosed = false
+        rebuild()
+        window.center()
+    }
+
+    func show() {
+        reload()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func reload() {
+        state = actions.state()
+        rows = micRows(state.lists, mics: state.mics)
+        table.reloadData()
+    }
+
+    // Labels are set once, so a new language means new views.
+    private func rebuild() {
+        window.title = L10n.settingsTitle
+
+        let language = NSPopUpButton()
+        language.addItems(withTitles: ["Português (Brasil)", "English"])
+        language.selectItem(at: L10n.language == .ptBR ? 0 : 1)
+        language.target = self
+        language.action = #selector(languageChosen(_:))
+        language.setAccessibilityLabel(L10n.languageLabel)
+
+        let login = NSButton(checkboxWithTitle: L10n.openAtLogin, target: self,
+                             action: #selector(loginToggled(_:)))
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+
+        let form = NSGridView(views: [
+            [NSTextField(labelWithString: L10n.languageLabel), language],
+            [NSGridCell.emptyContentView, login],
+        ])
+        form.column(at: 0).xPlacement = .trailing
+        form.rowAlignment = .firstBaseline
+        form.rowSpacing = 10
+
+        let heading = NSTextField(labelWithString: L10n.microphonesLabel)
+        heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+
+        let hint = NSTextField(wrappingLabelWithString: L10n.microphonesHint)
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+
+        let stack = NSStackView(views: [form, heading, hint, micTable()])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.setCustomSpacing(20, after: form)
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
+        hint.widthAnchor.constraint(equalToConstant: Self.width - 40).isActive = true
+
+        window.contentView = stack
+        window.setContentSize(stack.fittingSize)
+        reload()
+    }
+
+    private func micTable() -> NSView {
+        table = NSTableView()
+
+        let name = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        name.width = 258
+        let choice = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("choice"))
+        choice.width = 126
+
+        table.addTableColumn(name)
+        table.addTableColumn(choice)
+        table.headerView = nil
+        table.rowHeight = 28
+        table.style = .inset
+        table.selectionHighlightStyle = .regular
+        table.dataSource = self
+        table.delegate = self
+        table.registerForDraggedTypes([Self.dragType])
+        table.setAccessibilityLabel(L10n.microphonesLabel)
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.widthAnchor.constraint(equalToConstant: Self.width - 40).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 220).isActive = true
+
+        return scroll
+    }
+
+    // MARK: Table
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        rows.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        let mic = rows[row]
+        let cell = NSTableCellView()
+        let content: NSView
+
+        if column?.identifier.rawValue == "name" {
+            // The position tells reserve entries apart from the rest.
+            let name = mic.isConnected ? mic.ref.name : L10n.notConnected(mic.ref.name)
+            let label = NSTextField(labelWithString: mic.state == .reserve ? "\(row + 1).  \(name)" : name)
+            label.lineBreakMode = .byTruncatingTail
+            label.textColor = mic.isConnected ? .labelColor : .secondaryLabelColor
+            label.toolTip = name
+            content = label
+        } else {
+            let popup = NSPopUpButton()
+            popup.addItems(withTitles: [L10n.inReserve, L10n.unlisted, L10n.neverUseShort])
+            popup.selectItem(at: Self.states.firstIndex(of: mic.state) ?? 1)
+            popup.controlSize = .small
+            popup.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            popup.tag = row
+            popup.target = self
+            popup.action = #selector(stateChosen(_:))
+            popup.setAccessibilityLabel(mic.ref.name)
+            content = popup
+        }
+
+        content.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+            content.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard rows[row].state == .reserve else {
+            return nil
+        }
+
+        let item = NSPasteboardItem()
+        item.setString(String(row), forType: Self.dragType)
+
+        return item
+    }
+
+    // Reserve rows come first, so a table row is also a reserve index.
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        operation == .above && row <= state.reserve.count ? .move : []
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let source = info.draggingPasteboard.string(forType: Self.dragType).flatMap(Int.init) else {
+            return false
+        }
+
+        var changed = actions.state()
+        changed.lists.move(from: source, to: row)
+        actions.apply(changed)
+
+        return true
+    }
+
+    // MARK: Actions
+
+    @objc private func stateChosen(_ sender: NSPopUpButton) {
+        guard rows.indices.contains(sender.tag) else {
+            return
+        }
+
+        var changed = actions.state()
+        changed.setListState(Self.states[sender.indexOfSelectedItem], for: rows[sender.tag].ref)
+
+        // The popup is inside the table that is about to be reloaded.
+        DispatchQueue.main.async { [actions] in actions.apply(changed) }
+    }
+
+    @objc private func languageChosen(_ sender: NSPopUpButton) {
+        L10n.language = sender.indexOfSelectedItem == 0 ? .ptBR : .en
+        Prefs.language = L10n.language
+        actions.languageChanged()
+
+        DispatchQueue.main.async { [weak self] in self?.rebuild() }
+    }
+
+    @objc private func loginToggled(_ sender: NSButton) {
+        do {
+            if sender.state == .on {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            NSLog("MicPinPlus: login item toggle failed: \(error.localizedDescription)")
+            sender.state = sender.state == .on ? .off : .on
+
+            let alert = NSAlert()
+            alert.messageText = L10n.loginItemFailed
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+            alert.beginSheetModal(for: window)
+        }
+    }
+}

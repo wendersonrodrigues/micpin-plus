@@ -1,5 +1,157 @@
 import AppKit
 
+// MARK: - Menu contents
+
+/// Everything the menu shows, so it can also be drawn from made-up devices.
+struct MenuModel {
+    var state: State
+    var devices: [AudioDevice]
+    var isOriginalRunning = false
+}
+
+struct MenuActions {
+    var choose: (Mic) -> Void = { _ in }
+    var setListState: (MicListState, Mic) -> Void = { _, _ in }
+    var deleteRule: (Output) -> Void = { _ in }
+    var quitOriginal: () -> Void = {}
+    var setEnabled: (Bool) -> Void = { _ in }
+    var openSettings: () -> Void = {}
+    var openSoundSettings: () -> Void = {}
+    var quit: () -> Void = {}
+}
+
+/// A menu item that carries what it does.
+final class ClosureItem: NSMenuItem {
+    let run: () -> Void
+
+    init(_ title: String, keyEquivalent: String = "", run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: keyEquivalent)
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func fire() {
+        run()
+    }
+}
+
+func menuItems(_ model: MenuModel, _ actions: MenuActions) -> [NSMenuItem] {
+    let state = model.state
+    let headset = state.output.flatMap { $0.isInternalSpeaker ? nil : $0 }
+    let header = headset.map { L10n.microphoneWith($0.name) } ?? L10n.microphone
+
+    // An unplugged choice still gets a row, so it is visible rather than
+    // silently missing from the list.
+    var absent: String?
+
+    if let ref = state.rule?.mic, ref.resolve(in: state.mics) == nil {
+        absent = L10n.notConnected(ref.name)
+    }
+
+    // Widest row decides the menu width, so every custom view agrees.
+    var labels = [L10n.appEnabled, L10n.appSettings, L10n.soundSettings, L10n.quit]
+    labels += model.devices.map(\.name) + [absent].compactMap { $0 }
+    labels += headset.map { [L10n.deleteRule($0.name)] } ?? []
+    let width = Style.menuWidth(labels)
+
+    // The mic being held; while paused, the one that would be.
+    let active = (state.isPaused ? automatic(state) : decide(state)).mic ?? state.currentMic
+
+    var items = [viewItem(SectionHeaderView(title: header, width: width))]
+
+    for device in model.devices {
+        items.append(deviceItem(device, isActive: device.uid == active?.uid, state: state,
+                                width: width, actions: actions))
+    }
+
+    if model.devices.isEmpty {
+        items.append(viewItem(SectionHeaderView(title: L10n.noInputDevices, width: width)))
+    }
+
+    if let absent {
+        let item = ClosureItem(absent) {}
+        item.isEnabled = false
+        item.view = DeviceRowView(title: absent, symbolName: "mic", isActive: false,
+                                  isAvailable: false, hasSubmenu: false, width: width)
+        items.append(item)
+    }
+
+    if let headset, state.rule != nil {
+        items.append(actionItem(L10n.deleteRule(headset.name), width: width) {
+            actions.deleteRule(headset)
+        })
+    }
+
+    if model.isOriginalRunning {
+        items.append(.separator())
+        items.append(actionItem(L10n.quitOriginal, width: width, run: actions.quitOriginal))
+    }
+
+    items.append(.separator())
+
+    let toggle = ToggleRowView(title: L10n.appEnabled, isOn: !state.isPaused, width: width,
+                               onToggle: actions.setEnabled)
+    // The action exists for Return and Space; a mouse click is handled by the
+    // view itself and never routed here, so it cannot double-fire.
+    let toggleItem = ClosureItem(L10n.appEnabled) { [weak toggle] in toggle?.flip() }
+    toggleItem.view = toggle
+    items.append(toggleItem)
+
+    items.append(actionItem(L10n.appSettings, width: width, run: actions.openSettings))
+    items.append(actionItem(L10n.soundSettings, width: width, run: actions.openSoundSettings))
+    items.append(actionItem(L10n.quit, width: width, keyEquivalent: "q", shortcut: "⌘Q",
+                            run: actions.quit))
+
+    return items
+}
+
+private func viewItem(_ view: NSView) -> NSMenuItem {
+    let item = NSMenuItem()
+    item.isEnabled = false
+    item.view = view
+
+    return item
+}
+
+private func actionItem(_ title: String, width: CGFloat, keyEquivalent: String = "",
+                        shortcut: String? = nil, run: @escaping () -> Void) -> NSMenuItem {
+    let item = ClosureItem(title, keyEquivalent: keyEquivalent, run: run)
+    item.view = ActionRowView(title: title, shortcut: shortcut, width: width)
+
+    return item
+}
+
+private func deviceItem(_ device: AudioDevice, isActive: Bool, state: State, width: CGFloat,
+                        actions: MenuActions) -> NSMenuItem {
+    let mic = device.mic
+    let item = ClosureItem(device.name) { actions.choose(mic) }
+    item.view = DeviceRowView(title: device.name, symbolName: device.symbolName, isActive: isActive,
+                              isAvailable: true, hasSubmenu: true, width: width)
+
+    let submenu = NSMenu()
+    submenu.autoenablesItems = false
+
+    let headset = state.output.flatMap { $0.isInternalSpeaker ? nil : $0 }
+    let use = headset.map { L10n.alwaysUseWith($0.name) } ?? L10n.useAsPreferred
+    submenu.addItem(ClosureItem(use) { actions.choose(mic) })
+    submenu.addItem(.separator())
+
+    let isBlocked = state.isBlocked(mic)
+    let never = ClosureItem(L10n.neverUse) {
+        actions.setListState(isBlocked ? .unlisted : .blocked, mic)
+    }
+    never.state = isBlocked ? .on : .off
+    submenu.addItem(never)
+
+    // Setting a submenu replaces the item's action, so a click on the row is
+    // run by the view instead.
+    item.submenu = submenu
+
+    return item
+}
+
 // MARK: - Menu row views
 
 // A stock NSMenu cannot look like the Sound or Bluetooth panels in Control
@@ -8,11 +160,15 @@ import AppKit
 
 enum Style {
     static let rowHeight: CGFloat = 32
+    static let headerHeight: CGFloat = 24
     static let badge: CGFloat = 22
-    static let leftInset: CGFloat = 13
+    static let inset: CGFloat = 14
+    static let highlightInset: CGFloat = 6
     static let gap: CGFloat = 9
-    static let rightInset: CGFloat = 20
-    static let cornerRadius: CGFloat = 5
+    static let chevron: CGFloat = 18
+    static let cornerRadius: CGFloat = 8
+    static let minWidth: CGFloat = 270
+    static let maxWidth: CGFloat = 340
 
     static var font: NSFont { .menuFont(ofSize: 0) }
 
@@ -29,9 +185,17 @@ enum Style {
             : NSColor.black.withAlphaComponent(0.08)
     }
 
-    static func width(for title: String, extra: CGFloat = 0) -> CGFloat {
-        let text = (title as NSString).size(withAttributes: [.font: font]).width
-        return leftInset + badge + gap + ceil(text) + rightInset + extra
+    static func textWidth(_ text: String, font: NSFont = Style.font) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Room for the widest label beside a badge, within limits: longer device
+    /// names are truncated rather than stretching the menu.
+    static func menuWidth(_ labels: [String]) -> CGFloat {
+        let widest = labels.map { textWidth($0) }.max() ?? 0
+        let needed = inset + badge + gap + widest + chevron + inset
+
+        return min(maxWidth, max(minWidth, needed))
     }
 }
 
@@ -42,7 +206,7 @@ enum Style {
 /// leaves rows that never light up.
 class HighlightingRowView: NSView {
     var isEnabledRow = true
-    private var isHovered = false
+    private(set) var isHovered = false
 
     // .inVisibleRect keeps the area in sync with bounds by itself. Installing it
     // on move-to-window matters: updateTrackingAreas() is never called for a
@@ -77,24 +241,68 @@ class HighlightingRowView: NSView {
 
         // Control Centre highlights with a quiet translucent wash, not the
         // accent colour, and leaves the row's own colours alone.
-        let inset = NSRect(x: 5, y: 1, width: bounds.width - 10, height: bounds.height - 2)
+        let rect = bounds.insetBy(dx: Style.highlightInset, dy: 1)
         Style.hover.setFill()
-        NSBezierPath(roundedRect: inset, xRadius: Style.cornerRadius, yRadius: Style.cornerRadius).fill()
+        NSBezierPath(roundedRect: rect, xRadius: Style.cornerRadius, yRadius: Style.cornerRadius).fill()
     }
 
     var isHighlightedRow: Bool {
         isEnabledRow && (isHovered || enclosingMenuItem?.isHighlighted == true)
     }
 
-    func drawLabel(_ title: String, x: CGFloat, colour: NSColor, font: NSFont = Style.font) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: colour,
-        ]
-        let size = (title as NSString).size(withAttributes: attributes)
-        let y = (bounds.height - size.height) / 2
-        (title as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
+    override func mouseUp(with event: NSEvent) {
+        activate()
     }
+
+    /// Closes the menu and runs the item, as a normal menu item would.
+    func activate() {
+        guard isEnabledRow, let item = enclosingMenuItem as? ClosureItem, let menu = item.menu else {
+            return
+        }
+
+        menu.cancelTracking()
+
+        // Fire after the menu has torn down, matching normal item behaviour.
+        DispatchQueue.main.async(execute: item.run)
+    }
+}
+
+/// Draws one line, vertically centred on `midY`, truncated at `maxWidth`.
+func drawLabel(_ title: String, x: CGFloat, midY: CGFloat, maxWidth: CGFloat,
+               colour: NSColor, font: NSFont = Style.font) {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakMode = .byTruncatingTail
+
+    let attributes: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: colour,
+        .paragraphStyle: paragraph,
+    ]
+    let height = ceil((title as NSString).size(withAttributes: attributes).height)
+    (title as NSString).draw(in: NSRect(x: x, y: midY - height / 2, width: max(0, maxWidth), height: height),
+                             withAttributes: attributes)
+}
+
+/// A symbol in one colour, centred on a point.
+func drawSymbol(_ name: String, at centre: NSPoint, size pointSize: CGFloat, colour: NSColor) {
+    // paletteColors, not colour.set() — a template image drawn directly
+    // ignores the current fill colour and comes out black.
+    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+        .applying(NSImage.SymbolConfiguration(paletteColors: [colour]))
+
+    // "mic" is the fallback because the transport-specific names are newer
+    // than the macOS 13 floor; without it an unavailable symbol would leave
+    // a silently empty badge on an older release.
+    let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        ?? NSImage(systemSymbolName: "mic", accessibilityDescription: nil)
+
+    guard let symbol = symbol?.withSymbolConfiguration(config) else {
+        return
+    }
+
+    let size = symbol.size
+    symbol.draw(in: NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2,
+                           width: size.width, height: size.height))
 }
 
 final class SectionHeaderView: NSView {
@@ -102,40 +310,45 @@ final class SectionHeaderView: NSView {
 
     init(title: String, width: CGFloat) {
         self.title = title
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 22))
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.headerHeight))
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(title)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func draw(_ dirtyRect: NSRect) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
-        let size = (title as NSString).size(withAttributes: attributes)
-        (title as NSString).draw(at: NSPoint(x: Style.leftInset, y: (bounds.height - size.height) / 2 - 1),
-                                 withAttributes: attributes)
+        drawLabel(title, x: Style.inset, midY: bounds.midY - 1, maxWidth: bounds.width - 2 * Style.inset,
+                  colour: .secondaryLabelColor,
+                  font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold))
     }
 }
 
 final class DeviceRowView: HighlightingRowView {
-    private let device: AudioDevice
-    private let isPinned: Bool
-    private let isAvailable: Bool
+    private let title: String
+    private let symbolName: String
+    private let isActive: Bool
+    private let hasSubmenu: Bool
 
-    init(device: AudioDevice, isPinned: Bool, isAvailable: Bool, width: CGFloat) {
-        self.device = device
-        self.isPinned = isPinned
-        self.isAvailable = isAvailable
+    init(title: String, symbolName: String, isActive: Bool, isAvailable: Bool, hasSubmenu: Bool,
+         width: CGFloat) {
+        self.title = title
+        self.symbolName = symbolName
+        self.isActive = isActive
+        self.hasSubmenu = hasSubmenu
 
         // Must be the menu-wide width, not this row's own text width, or the
         // highlight stops short of the edge and every row is a different size.
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.rowHeight))
         isEnabledRow = isAvailable
+        toolTip = title
 
+        setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
-        setAccessibilityLabel(device.name)
-        setAccessibilityValue(isPinned ? L10n.pinned : L10n.notPinned)
+        setAccessibilityLabel(title)
+        setAccessibilityValue(isActive ? L10n.inUse : L10n.notInUse)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -143,52 +356,36 @@ final class DeviceRowView: HighlightingRowView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let badgeRect = NSRect(x: Style.leftInset,
-                               y: (bounds.height - Style.badge) / 2,
-                               width: Style.badge,
-                               height: Style.badge)
+        let badgeRect = NSRect(x: Style.inset, y: (bounds.height - Style.badge) / 2,
+                               width: Style.badge, height: Style.badge)
 
         // Filled accent badge marks the active device, as the Sound panel does.
         // The hover wash is grey, so these need no inverted variant.
-        let badgeColour: NSColor = isPinned ? .controlAccentColor : .quaternaryLabelColor
-        let glyphColour: NSColor = isPinned ? .white : .secondaryLabelColor
-
-        badgeColour.setFill()
+        (isActive ? NSColor.controlAccentColor : NSColor.quaternaryLabelColor).setFill()
         NSBezierPath(ovalIn: badgeRect).fill()
+        drawSymbol(symbolName, at: NSPoint(x: badgeRect.midX, y: badgeRect.midY), size: 11,
+                   colour: isActive ? .white : .secondaryLabelColor)
 
-        // paletteColors, not colour.set() — a template image drawn directly
-        // ignores the current fill colour and comes out black.
-        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [glyphColour]))
+        let x = badgeRect.maxX + Style.gap
+        let trailing = Style.inset + (hasSubmenu ? Style.chevron : 0)
+        drawLabel(title, x: x, midY: bounds.midY, maxWidth: bounds.width - x - trailing,
+                  colour: isEnabledRow ? .labelColor : .disabledControlTextColor)
 
-        // "mic" is the fallback because the transport-specific names are newer
-        // than the macOS 13 floor; without it an unavailable symbol would leave
-        // a silently empty badge on an older release.
-        let glyph = NSImage(systemSymbolName: device.symbolName, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "mic", accessibilityDescription: nil)
-
-        if let glyph = glyph?.withSymbolConfiguration(config) {
-            let size = glyph.size
-            let origin = NSPoint(x: badgeRect.midX - size.width / 2, y: badgeRect.midY - size.height / 2)
-            glyph.draw(in: NSRect(origin: origin, size: size))
+        if hasSubmenu {
+            drawSymbol("chevron.right", at: NSPoint(x: bounds.width - Style.inset - 4, y: bounds.midY),
+                       size: 10, colour: .secondaryLabelColor)
         }
-
-        let colour = isAvailable ? NSColor.labelColor : NSColor.disabledControlTextColor
-        drawLabel(device.name, x: badgeRect.maxX + Style.gap, colour: colour)
     }
 
+    // The chevron only opens the submenu; choosing is the rest of the row.
     override func mouseUp(with event: NSEvent) {
-        guard isAvailable, let item = enclosingMenuItem, let menu = item.menu else {
+        let x = convert(event.locationInWindow, from: nil).x
+
+        guard !hasSubmenu || x < bounds.width - Style.inset - Style.chevron else {
             return
         }
 
-        let index = menu.index(of: item)
-        menu.cancelTracking()
-
-        // Fire after the menu has torn down, matching normal item behaviour.
-        DispatchQueue.main.async {
-            menu.performActionForItem(at: index)
-        }
+        activate()
     }
 }
 
@@ -203,6 +400,7 @@ final class ActionRowView: HighlightingRowView {
         self.shortcut = shortcut
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.rowHeight))
 
+        setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(title)
     }
@@ -211,67 +409,40 @@ final class ActionRowView: HighlightingRowView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        drawLabel(title, x: Style.leftInset, colour: .labelColor)
 
-        guard let shortcut else {
-            return
+        let shortcutWidth = shortcut.map { Style.textWidth($0) + Style.gap } ?? 0
+        drawLabel(title, x: Style.inset, midY: bounds.midY,
+                  maxWidth: bounds.width - 2 * Style.inset - shortcutWidth, colour: .labelColor)
+
+        if let shortcut {
+            let width = Style.textWidth(shortcut)
+            drawLabel(shortcut, x: bounds.width - Style.inset - width, midY: bounds.midY,
+                      maxWidth: width, colour: .secondaryLabelColor)
         }
-
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: Style.font,
-            .foregroundColor: isHighlightedRow ? NSColor.selectedMenuItemTextColor : NSColor.tertiaryLabelColor,
-        ]
-        let size = (shortcut as NSString).size(withAttributes: attributes)
-        (shortcut as NSString).draw(at: NSPoint(x: bounds.width - size.width - Style.rightInset,
-                                               y: (bounds.height - size.height) / 2),
-                                    withAttributes: attributes)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let item = enclosingMenuItem, let menu = item.menu else {
-            return
-        }
-
-        let index = menu.index(of: item)
-        menu.cancelTracking()
-        DispatchQueue.main.async { menu.performActionForItem(at: index) }
     }
 }
 
-/// A row that reads as a switch and, unlike a normal menu item, does not
-/// dismiss the menu — so the state change is actually visible.
+/// A row with a switch that, unlike a normal menu item, does not dismiss the
+/// menu — so the state change is actually visible.
 final class ToggleRowView: HighlightingRowView {
-    // Read on every draw rather than captured once: the master row doubles as
-    // the status line, so flipping the switch changes its own text. Rebuilding
-    // the menu instead would tear down the very view handling the click.
-    private let titleProvider: () -> String
-    private var isOn: Bool
-    private let emphasised: Bool
+    private let title: String
+    private let onToggle: (Bool) -> Void
+    private let toggle = NSSwitch()
 
-    private var title: String { titleProvider() }
-
-    /// Returns the state that actually took effect, so a failed change reverts.
-    private let onToggle: (Bool) -> Bool
-
-    private let switchSize = NSSize(width: 36, height: 21)
-
-    init(title: @escaping () -> String, isOn: Bool, width: CGFloat, emphasised: Bool = false,
-         onToggle: @escaping (Bool) -> Bool) {
-        self.titleProvider = title
-        self.isOn = isOn
-        self.emphasised = emphasised
+    init(title: String, isOn: Bool, width: CGFloat, onToggle: @escaping (Bool) -> Void) {
+        self.title = title
         self.onToggle = onToggle
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.rowHeight))
 
-        setAccessibilityRole(.checkBox)
-        setAccessibilityLabel(title())
-    }
-
-    /// Return and Space arrive as the menu item's action, not as a mouse event,
-    /// so keyboard users need this path — without it the switches are
-    /// mouse-only.
-    func activate() {
-        performToggle()
+        toggle.controlSize = .small
+        toggle.state = isOn ? .on : .off
+        toggle.target = self
+        toggle.action = #selector(switched)
+        toggle.setAccessibilityLabel(title)
+        toggle.sizeToFit()
+        toggle.setFrameOrigin(NSPoint(x: width - Style.inset - toggle.frame.width,
+                                      y: (bounds.height - toggle.frame.height) / 2))
+        addSubview(toggle)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -279,37 +450,23 @@ final class ToggleRowView: HighlightingRowView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let font = emphasised
-            ? NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-            : Style.font
-        drawLabel(title, x: Style.leftInset, colour: .labelColor, font: font)
-
-        let track = NSRect(x: bounds.width - switchSize.width - Style.rightInset + 6,
-                           y: (bounds.height - switchSize.height) / 2,
-                           width: switchSize.width,
-                           height: switchSize.height)
-
-        (isOn ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).setFill()
-        NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2).fill()
-
-        let knob = CGFloat(17)
-        let knobRect = NSRect(x: isOn ? track.maxX - knob - 2 : track.minX + 2,
-                              y: track.midY - knob / 2,
-                              width: knob,
-                              height: knob)
-        NSColor.white.setFill()
-        NSBezierPath(ovalIn: knobRect).fill()
+        drawLabel(title, x: Style.inset, midY: bounds.midY,
+                  maxWidth: toggle.frame.minX - Style.inset - Style.gap, colour: .labelColor,
+                  font: .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold))
     }
 
     override func mouseUp(with event: NSEvent) {
-        performToggle()
+        flip()
     }
 
-    private func performToggle() {
-        isOn = onToggle(!isOn)
-        needsDisplay = true
+    /// Return, Space and a click anywhere on the row end up here.
+    func flip() {
+        toggle.state = toggle.state == .on ? .off : .on
+        switched()
+    }
 
-        // Deliberately no cancelTracking(): a toggle should show its new state.
-        enclosingMenuItem?.menu?.items.forEach { $0.view?.needsDisplay = true }
+    // Deliberately no cancelTracking(): a toggle should show its new state.
+    @objc private func switched() {
+        onToggle(toggle.state == .on)
     }
 }

@@ -1,0 +1,154 @@
+import AppKit
+
+// Draws the menu and the settings window to PNG from made-up devices, without
+// touching audio or showing anything on screen:
+//
+//   ./test.sh render <directory>
+
+@main
+struct Render {
+    static func main() {
+        let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+
+        for language in [Language.ptBR, .en] {
+            L10n.language = language
+
+            for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let name = "\(language.rawValue)-\(theme)"
+
+                menu(scenes(), to: directory.appendingPathComponent("menu-\(name).png"))
+
+                let settings = SettingsController(SettingsActions(state: { headsetState() }))
+                save(settings.window.contentView!, to: directory.appendingPathComponent("settings-\(name).png"))
+            }
+        }
+    }
+
+    static let devices = [
+        AudioDevice(id: 1, uid: "BuiltInMicrophoneDevice", name: "Microfone (MacBook Pro)",
+                    transport: 0x626c_746e),
+        AudioDevice(id: 2, uid: "AA:input", name: "AirPods Pro de Uma Pessoa com um Nome Bem Comprido",
+                    transport: 0x626c_7565),
+        AudioDevice(id: 3, uid: "BB:input", name: "soundcore Space Q45", transport: 0x626c_7565),
+    ]
+
+    static func headsetState() -> State {
+        let mics = devices.map(\.mic)
+        var state = State(mics: mics, currentMicUID: "BuiltInMicrophoneDevice", now: Date())
+        state.output = Output(uid: "BB:output", name: "soundcore Space Q45", transport: .bluetooth)
+        state.reserve = [DeviceRef(mics[0]), DeviceRef(uid: "fifine", name: "fifine Microphone")]
+        state.blocked = [DeviceRef(mics[2])]
+        state.rules = [Rule(output: DeviceRef(state.output!), mic: DeviceRef(mics[0]))]
+
+        return state
+    }
+
+    static func scenes() -> [MenuModel] {
+        var speakers = headsetState()
+        speakers.output = Output(uid: "BuiltInSpeakerDevice", name: "Alto-falantes", transport: .builtIn,
+                                 isInternalSpeaker: true)
+
+        var unplugged = headsetState()
+        unplugged.isPaused = true
+        unplugged.rules = [Rule(output: DeviceRef(unplugged.output!),
+                                mic: DeviceRef(uid: "fifine", name: "fifine Microphone"))]
+
+        return [
+            MenuModel(state: headsetState(), devices: devices),
+            MenuModel(state: speakers, devices: devices),
+            MenuModel(state: unplugged, devices: devices, isOriginalRunning: true),
+        ]
+    }
+
+    /// Stacks each scene's rows as the menu would, side by side.
+    static func menu(_ models: [MenuModel], to url: URL) {
+        // A released item takes its view with it, so hold them until saved.
+        var alive: [NSMenuItem] = []
+        defer { withExtendedLifetime(alive) {} }
+
+        let columns = models.map { model -> NSView in
+            let items = menuItems(model, MenuActions())
+            alive += items
+            let width = items.compactMap { $0.view?.frame.width }.max() ?? 0
+            let heights = items.map { $0.view?.frame.height ?? 11 }
+            let column = Backdrop(frame: NSRect(x: 0, y: 0, width: width,
+                                                height: heights.reduce(12, +)))
+            var y = column.frame.height - 6
+
+            for (item, height) in zip(items, heights) {
+                y -= height
+                let view = item.view ?? Separator(frame: NSRect(x: 0, y: 0, width: width, height: height))
+                let slot = NSView(frame: NSRect(x: 0, y: y, width: width, height: height))
+                slot.addSubview(view)
+                column.addSubview(slot)
+            }
+
+            return column
+        }
+
+        let height = columns.map(\.frame.height).max() ?? 0
+        let width = columns.map(\.frame.width).reduce(12) { $0 + $1 + 12 }
+        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: width, height: height + 24))
+        sheet.isSheet = true
+        var x: CGFloat = 12
+
+        for column in columns {
+            column.setFrameOrigin(NSPoint(x: x, y: height + 12 - column.frame.height))
+            sheet.addSubview(column)
+            x += column.frame.width + 12
+        }
+
+        save(sheet, to: url)
+    }
+
+    static func save(_ view: NSView, to url: URL) {
+        // An unshown window gives the views a backing store and an appearance.
+        if view.window == nil {
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered,
+                                  defer: false)
+            window.contentView = view
+        }
+
+        view.window?.backgroundColor = .windowBackgroundColor
+        view.layoutSubtreeIfNeeded()
+
+        let size = view.bounds.size
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
+                                      pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                      bytesPerRow: 0, bitsPerPixel: 0)!
+        bitmap.size = size
+
+        NSApp.appearance?.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            NSColor.windowBackgroundColor.setFill()
+            NSRect(origin: .zero, size: size).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+        }
+
+        try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
+        print(url.path)
+    }
+}
+
+final class Backdrop: NSView {
+    var isSheet = false
+
+    override func draw(_ dirtyRect: NSRect) {
+        (isSheet ? NSColor.underPageBackgroundColor : NSColor.windowBackgroundColor).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+    }
+}
+
+final class Separator: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: 14, y: bounds.midY, width: bounds.width - 28, height: 1).fill()
+    }
+}

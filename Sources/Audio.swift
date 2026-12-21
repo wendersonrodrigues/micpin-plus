@@ -87,6 +87,25 @@ extension Transport {
     }
 }
 
+extension State {
+    /// The machine and the preferences as they are right now.
+    static func current(_ devices: [AudioDevice]) -> State {
+        let mics = devices.map(\.mic)
+        let currentID = Audio.defaultInputID
+
+        return State(isPaused: Prefs.isPaused,
+                     mics: mics,
+                     output: Audio.defaultOutput(),
+                     rules: Prefs.rules,
+                     reserve: Prefs.reserve ?? defaultReserve(mics),
+                     blocked: Prefs.blocked,
+                     override: Prefs.override,
+                     lastManual: Prefs.lastManual,
+                     currentMicUID: devices.first { $0.id == currentID }?.uid,
+                     now: Date())
+    }
+}
+
 enum Audio {
     static var defaultInputID: AudioDeviceID {
         var addr = address(kAudioHardwarePropertyDefaultInputDevice)

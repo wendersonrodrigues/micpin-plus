@@ -34,10 +34,29 @@ struct DeviceRef: Codable, Equatable {
     var uid: String
     var name: String
 
+    init(uid: String, name: String) {
+        self.uid = uid
+        self.name = name
+    }
+
+    init(_ mic: Mic) {
+        self.init(uid: mic.uid, name: mic.name)
+    }
+
+    init(_ output: Output) {
+        self.init(uid: output.uid, name: output.name)
+    }
+
     // The UID wins over the whole list before any name is compared, so two
     // devices sharing a name are not confused while both are connected.
     func resolve(in mics: [Mic]) -> Mic? {
         mics.first { $0.uid == uid } ?? mics.first { $0.name == name }
+    }
+
+    /// Whether a stored entry and another reference mean the same device, by
+    /// UID or because the entry now answers to that mic by name.
+    func matches(_ other: DeviceRef, in mics: [Mic]) -> Bool {
+        uid == other.uid || resolve(in: mics)?.uid == other.uid
     }
 }
 
@@ -120,7 +139,7 @@ enum Reason: Equatable {
     case blockedFallback
     case nothingAvailable
 
-    /// Identifies the reason for the user's purposes: the end time of a
+    /// Identifies the reason in logs and to the user's eye: the end time of a
     /// temporary choice is not a change worth announcing.
     var key: String {
         switch self {
@@ -128,7 +147,7 @@ enum Reason: Equatable {
         case .quickSwitch: return "quickSwitch"
         case .temporary: return "temporary"
         case .untilDisconnect: return "untilDisconnect"
-        case .rule(let outputName): return "rule:\(outputName)"
+        case .rule(let outputName): return "rule: \(outputName)"
         case .reserve: return "reserve"
         case .blockedFallback: return "blockedFallback"
         case .nothingAvailable: return "nothingAvailable"
@@ -278,6 +297,172 @@ private func uidStem(_ uid: String) -> String? {
     return String(uid[..<colon])
 }
 
+// MARK: - Editing the lists
+
+/// Rules are replaced by exact output UID only: a namesake headset gets its own.
+func savingRule(_ rule: Rule, in rules: [Rule]) -> [Rule] {
+    var result = rules
+
+    if let index = result.firstIndex(where: { $0.output.uid == rule.output.uid }) {
+        result[index] = rule
+    } else {
+        result.append(rule)
+    }
+
+    return result
+}
+
+/// Removes every rule that could apply to this output, by name too, so it really
+/// ends up without one.
+func removingRules(for output: Output, from rules: [Rule]) -> [Rule] {
+    rules.filter { $0.output.uid != output.uid && $0.output.name != output.name }
+}
+
+enum MicListState: Equatable {
+    case reserve, unlisted, blocked
+}
+
+/// The ordered reserve and the mics never to use. A mic is in at most one.
+struct MicLists: Equatable {
+    var reserve: [DeviceRef]
+    var blocked: [DeviceRef]
+
+    func state(of ref: DeviceRef, in mics: [Mic]) -> MicListState {
+        if blocked.contains(where: { $0.matches(ref, in: mics) }) {
+            return .blocked
+        }
+
+        return reserve.contains { $0.matches(ref, in: mics) } ? .reserve : .unlisted
+    }
+
+    mutating func set(_ state: MicListState, for ref: DeviceRef, in mics: [Mic]) {
+        // Already in the reserve: keep its place.
+        guard state != self.state(of: ref, in: mics) else {
+            return
+        }
+
+        reserve.removeAll { $0.matches(ref, in: mics) }
+        blocked.removeAll { $0.matches(ref, in: mics) }
+
+        switch state {
+        case .reserve: reserve.append(ref)
+        case .blocked: blocked.append(ref)
+        case .unlisted: break
+        }
+    }
+
+    /// Moves a mic to the top of the reserve, adding it if necessary.
+    mutating func promote(_ ref: DeviceRef, in mics: [Mic]) {
+        reserve.removeAll { $0.matches(ref, in: mics) }
+        blocked.removeAll { $0.matches(ref, in: mics) }
+        reserve.insert(ref, at: 0)
+    }
+
+    /// `destination` is the row the entry is dropped above, as a table reports it.
+    mutating func move(from source: Int, to destination: Int) {
+        guard reserve.indices.contains(source), (0...reserve.count).contains(destination) else {
+            return
+        }
+
+        let ref = reserve.remove(at: source)
+        reserve.insert(ref, at: destination > source ? destination - 1 : destination)
+    }
+}
+
+struct MicRow: Equatable {
+    var ref: DeviceRef
+    var isConnected: Bool
+    var state: MicListState
+}
+
+/// The reserve in order, then the other connected mics, then blocked mics that
+/// are unplugged, so that they can still be unblocked.
+func micRows(_ lists: MicLists, mics: [Mic]) -> [MicRow] {
+    var rows = lists.reserve.map { ref in
+        let mic = ref.resolve(in: mics)
+
+        return MicRow(ref: mic.map(DeviceRef.init) ?? ref, isConnected: mic != nil, state: .reserve)
+    }
+
+    for mic in mics where !rows.contains(where: { $0.ref.uid == mic.uid }) {
+        let ref = DeviceRef(mic)
+
+        rows.append(MicRow(ref: ref, isConnected: true, state: lists.state(of: ref, in: mics)))
+    }
+
+    for ref in lists.blocked where ref.resolve(in: mics) == nil {
+        rows.append(MicRow(ref: ref, isConnected: false, state: .blocked))
+    }
+
+    return rows
+}
+
+/// What the reserve holds before the user has touched it.
+func defaultReserve(_ mics: [Mic]) -> [DeviceRef] {
+    let builtIn = mics.first { $0.uid == "BuiltInMicrophoneDevice" }
+        ?? mics.first { $0.transport == .builtIn }
+
+    return builtIn.map { [DeviceRef($0)] } ?? []
+}
+
+// MARK: - User actions
+
+extension State {
+    var lists: MicLists {
+        get { MicLists(reserve: reserve, blocked: blocked) }
+        set {
+            reserve = newValue.reserve
+            blocked = newValue.blocked
+        }
+    }
+
+    /// The user picked a mic: it becomes the choice for the current output, or
+    /// the preferred one when there is no headset.
+    mutating func choose(_ mic: Mic) {
+        let ref = DeviceRef(mic)
+        override = nil
+
+        if let output, !output.isInternalSpeaker {
+            rules = savingRule(Rule(output: DeviceRef(output), mic: ref), in: rules)
+        } else if isBlocked(mic) {
+            // Picking it once does not lift "never use automatically".
+            override = Override(kind: .untilDisconnect, mic: ref, outputUID: output?.uid)
+        } else {
+            lists.promote(ref, in: mics)
+        }
+
+        rememberManual(ref)
+        isPaused = false
+    }
+
+    mutating func setListState(_ listState: MicListState, for ref: DeviceRef) {
+        lists.set(listState, for: ref, in: mics)
+
+        if listState == .blocked, override?.mic.matches(ref, in: mics) == true {
+            override = nil
+        }
+    }
+
+    private mutating func rememberManual(_ ref: DeviceRef) {
+        if let output {
+            lastManual[output.uid] = ref
+        }
+    }
+
+    /// Whether the mic the user wants right now is unplugged.
+    var isWantedMicMissing: Bool {
+        if let override, override.mic.resolve(in: mics) == nil {
+            return true
+        }
+
+        guard let wanted = rule?.mic ?? reserve.first else {
+            return false
+        }
+
+        return wanted.resolve(in: mics) == nil
+    }
+}
+
 // MARK: - Ending an override
 
 /// Decides when an override is over, as opposed to merely not applying.
@@ -313,8 +498,11 @@ struct OverrideGrace {
 
         switch override.kind {
         case .until(let end):
-            // A disconnected mic only suspends a timed choice.
-            return state.now < end ? .keep : .end
+            guard state.now < end else {
+                return .end
+            }
+
+            isBroken = isMissing
         case .quick:
             isBroken = isMissing || state.output?.uid != override.outputUID
         case .untilDisconnect:
@@ -329,7 +517,17 @@ struct OverrideGrace {
         let since = brokenSince ?? state.now
         brokenSince = since
 
-        return state.now.timeIntervalSince(since) >= Self.period ? .end : .hold
+        guard state.now.timeIntervalSince(since) >= Self.period else {
+            return .hold
+        }
+
+        // A timed choice is only suspended: decide() falls through until the
+        // mic is back or the time is up.
+        if case .until = override.kind {
+            return .keep
+        }
+
+        return .end
     }
 }
 
