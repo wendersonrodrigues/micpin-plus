@@ -106,6 +106,20 @@ extension State {
     }
 }
 
+/// Everything `--devices` shows about one device.
+struct DeviceReport {
+    let id: AudioDeviceID
+    let uid: String
+    let name: String
+    let transport: UInt32
+    let inputChannels: UInt32
+    let outputChannels: UInt32
+    let sampleRate: Double?
+    /// Empty when the input volume cannot be adjusted; 0 is the main control.
+    let volumeElements: [AudioObjectPropertyElement]
+    let volume: Float?
+}
+
 enum Audio {
     static var defaultInputID: AudioDeviceID {
         var addr = address(kAudioHardwarePropertyDefaultInputDevice)
@@ -125,7 +139,36 @@ enum Audio {
         return status == noErr
     }
 
-    static func inputDevices() -> [AudioDevice] {
+    static func reports() -> [DeviceReport] {
+        deviceIDs().compactMap { id in
+            guard let uid = stringProperty(id, kAudioDevicePropertyDeviceUID) else {
+                return nil
+            }
+
+            return DeviceReport(id: id, uid: uid,
+                                name: stringProperty(id, kAudioObjectPropertyName) ?? uid,
+                                transport: transportType(id),
+                                inputChannels: channelCount(id, scope: kAudioObjectPropertyScopeInput),
+                                outputChannels: channelCount(id, scope: kAudioObjectPropertyScopeOutput),
+                                sampleRate: sampleRate(id),
+                                volumeElements: volumeElements(id),
+                                volume: inputVolume(id))
+        }
+    }
+
+    private static func sampleRate(_ id: AudioDeviceID) -> Double? {
+        var addr = address(kAudioDevicePropertyNominalSampleRate)
+        var value: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr else {
+            return nil
+        }
+
+        return value
+    }
+
+    private static func deviceIDs() -> [AudioDeviceID] {
         var addr = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
 
@@ -139,8 +182,12 @@ enum Audio {
             return []
         }
 
-        return ids.compactMap { id in
-            guard inputChannelCount(id) > 0 else {
+        return ids
+    }
+
+    static func inputDevices() -> [AudioDevice] {
+        deviceIDs().compactMap { id in
+            guard channelCount(id, scope: kAudioObjectPropertyScopeInput) > 0 else {
                 return nil
             }
 
@@ -198,7 +245,7 @@ enum Audio {
 
     // The main control where there is one; some USB mics only have per-channel
     // controls.
-    private static func volumeElements(_ id: AudioDeviceID) -> [AudioObjectPropertyElement] {
+    static func volumeElements(_ id: AudioDeviceID) -> [AudioObjectPropertyElement] {
         func isSettable(_ element: AudioObjectPropertyElement) -> Bool {
             var addr = volumeAddress(element)
             var settable: DarwinBoolean = false
@@ -212,19 +259,27 @@ enum Audio {
             return [kAudioObjectPropertyElementMain]
         }
 
-        let channels = inputChannelCount(id)
+        let channels = channelCount(id, scope: kAudioObjectPropertyScopeInput)
 
         return channels == 0 ? [] : (1...channels).filter(isSettable)
     }
 
     // Read only: the output tells which headset is in use, and is never set.
-    static func defaultOutput() -> Output? {
+    static var defaultOutputID: AudioDeviceID {
         var addr = address(kAudioHardwarePropertyDefaultOutputDevice)
         var id = AudioDeviceID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &id)
 
-        guard AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &id) == noErr,
-              let uid = stringProperty(id, kAudioDevicePropertyDeviceUID) else {
+        return id
+    }
+
+    static func defaultOutput() -> Output? {
+        output(defaultOutputID)
+    }
+
+    static func output(_ id: AudioDeviceID) -> Output? {
+        guard let uid = stringProperty(id, kAudioDevicePropertyDeviceUID) else {
             return nil
         }
 
@@ -288,8 +343,8 @@ enum Audio {
         return value
     }
 
-    private static func inputChannelCount(_ id: AudioDeviceID) -> UInt32 {
-        var addr = address(kAudioDevicePropertyStreamConfiguration, scope: kAudioObjectPropertyScopeInput)
+    private static func channelCount(_ id: AudioDeviceID, scope: AudioObjectPropertyScope) -> UInt32 {
+        var addr = address(kAudioDevicePropertyStreamConfiguration, scope: scope)
         var size: UInt32 = 0
 
         guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else {

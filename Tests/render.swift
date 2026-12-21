@@ -12,6 +12,8 @@ struct Render {
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = NSApplication.shared
 
+        screenshot(to: directory.appendingPathComponent("screenshot.png"))
+
         for language in [Language.ptBR, .en] {
             L10n.language = language
 
@@ -111,6 +113,56 @@ struct Render {
         }
 
         save(sheet, to: url)
+    }
+
+    /// The picture in the README: the menu in pt-BR, light and dark, with
+    /// made-up devices.
+    static func screenshot(to url: URL) {
+        let devices = [
+            AudioDevice(id: 1, uid: "BuiltInMicrophoneDevice", name: "Microfone (MacBook Pro)",
+                        transport: 0x626c_746e),
+            AudioDevice(id: 2, uid: "AA:input", name: "Fone Bluetooth", transport: 0x626c_7565),
+            AudioDevice(id: 3, uid: "usb", name: "Microfone USB", transport: 0x7573_6220),
+        ]
+        let mics = devices.map(\.mic)
+        var state = State(mics: mics, currentMicUID: mics[0].uid, now: Date())
+        state.output = Output(uid: "AA:output", name: "Fone Bluetooth", transport: .bluetooth)
+        state.reserve = [DeviceRef(mics[0])]
+        state.rules = [Rule(output: DeviceRef(state.output!), mic: DeviceRef(mics[0]))]
+
+        let model = MenuModel(state: state, devices: devices, shortcut: HotKey.standard.display, volume: 0.7)
+        L10n.language = .ptBR
+
+        let images = [NSAppearance.Name.aqua, .darkAqua].map { appearance -> NSImage in
+            NSApp.appearance = NSAppearance(named: appearance)
+            let part = url.deletingLastPathComponent().appendingPathComponent("screenshot-part.png")
+            menu([model], to: part)
+            let image = NSImage(data: try! Data(contentsOf: part))!
+            try! FileManager.default.removeItem(at: part)
+
+            return image
+        }
+
+        let width = images.map(\.size.width).reduce(0, +)
+        let height = images.map(\.size.height).max() ?? 0
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * 2),
+                                      pixelsHigh: Int(height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                      bytesPerRow: 0, bitsPerPixel: 0)!
+        bitmap.size = NSSize(width: width, height: height)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        var x: CGFloat = 0
+
+        for image in images {
+            image.draw(in: NSRect(x: x, y: 0, width: image.size.width, height: image.size.height))
+            x += image.size.width
+        }
+
+        NSGraphicsContext.restoreGraphicsState()
+        try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
+        print(url.path)
     }
 
     static func notices(to url: URL) {

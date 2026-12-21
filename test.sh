@@ -4,7 +4,8 @@ set -euo pipefail
 # Runs the decision tests. No XCTest, so the Command Line Tools are enough.
 #
 #   ./test.sh                   tests
-#   ./test.sh render <dir>      draws the interface to PNG files in <dir>
+#   ./test.sh render <dir>      draws the interface to PNG files in <dir>,
+#                               including the README's screenshot.png
 
 if [[ ${1:-} == render ]]; then
     # Resolved before changing directory.

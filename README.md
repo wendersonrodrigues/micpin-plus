@@ -1,166 +1,237 @@
 <p align="center">
-  <img src="Resources/icon.png" alt="MicPin icon" width="140">
+  <img src="Resources/icon.png" alt="Ícone do MicPin+" width="128">
 </p>
 
-# MicPin
+# MicPin+
 
-A tiny macOS menubar app that keeps your chosen microphone as the default input.
+App de barra de menu para macOS que escolhe o microfone certo para o fone que você está usando.
 
-macOS always switches to whatever was plugged in or paired last. Plug in USB
-earphones, connect AirPods, pair a Bluetooth headset — every time, your good mic
-is quietly dropped. Halfway through dictating a sentence, or halfway through a
-call. There is no setting to stop it. MicPin puts it straight back.
+<img src="Resources/screenshot.png" alt="Menu do MicPin+ nos temas claro e escuro: o microfone em uso e o motivo, o volume de entrada e a lista de microfones para o fone" width="600">
 
-Speakers and headphones are left alone, so you can listen on Bluetooth while a
-USB or XLR mic keeps the input.
+## O que resolve
 
-<img src="Resources/screenshot.png" alt="The MicPin menu, listing input devices with the pinned one marked by a filled blue badge" width="100%">
+Quando um app abre o microfone de um fone Bluetooth, o som do fone cai para qualidade de ligação, e muitas vezes não volta. E o macOS costuma passar a entrada para o fone assim que ele conecta.
 
-## Install
+O MicPin+ deixa você ouvir no fone e falar por outro microfone (o do Mac, um USB). O microfone do fone só entra quando você pede. Ele muda apenas a entrada; a saída de som nunca é alterada.
+
+## Instalar
+
+Precisa de macOS 13 ou mais novo para rodar. Para compilar, precisa das ferramentas de linha de comando da Apple com o SDK do macOS 26 ou mais novo (`xcode-select --install`). Não precisa do Xcode nem de nenhuma dependência.
+
+Clone este repositório e, na pasta dele:
 
 ```sh
-brew install --cask IamSwap/tap/micpin
+./build.sh
+open "/Applications/MicPin+.app"
 ```
 
-Or download the latest zip from
-[**Releases**](https://github.com/IamSwap/micpin/releases), unzip it, and drag
-`MicPin.app` into `/Applications`. It opens straight away, with no security
-warning.
+O app é assinado localmente (ad-hoc). Ele não pede permissão de microfone nem de acessibilidade, porque nunca abre o microfone e nunca grava: só lê e altera propriedades dos dispositivos de áudio.
 
-Then click the mic in the menubar, pick your microphone, and turn on
-**Open at login**. That's it.
+Se o MicPin original estiver aberto, feche-o: os dois disputam a entrada. O MicPin+ avisa e oferece "Encerrar o MicPin original" no menu.
 
-Needs macOS 13 or later. Runs on both Apple silicon and Intel.
+Para abrir junto com o Mac, ligue "Abrir ao iniciar sessão" em Ajustes do MicPin+.
 
-**No permissions needed.** MicPin never records anything — it only reads and
-changes which device is selected — so macOS never asks for microphone access.
+## Como o microfone é escolhido
 
-## Using it
+Vale a primeira regra que se aplicar:
 
-| Menu item | |
+1. MicPin+ desativado: não muda nada.
+2. Uma escolha passageira (troca rápida, por 1 hora ou até desconectar), se o microfone dela estiver conectado.
+3. A regra do fone que é a saída de som atual, se o microfone dela estiver conectado. Os alto-falantes internos não têm regra.
+4. O primeiro microfone da lista de reserva que esteja conectado.
+5. Se o microfone atual estiver marcado como "nunca usar", o microfone interno.
+6. Nenhum dos casos: fica o que o macOS escolher.
+
+O que conta é o fone em uso como saída, não os que estão apenas conectados.
+
+Exemplo, com a reserva "Microfone USB, MacBook" e as regras "Soundcore usa MacBook" e "AirPods usa Microfone USB":
+
+| Saída de som | Conectado | Microfone | Motivo |
+|---|---|---|---|
+| Soundcore | tudo | MacBook | regra do Soundcore |
+| AirPods | tudo | Microfone USB | regra dos AirPods |
+| AirPods | sem o USB | MacBook | lista de reserva |
+| Alto-falantes | tudo | Microfone USB | lista de reserva |
+| Monitor sem regra | sem o USB | MacBook | lista de reserva |
+
+Na primeira execução, a reserva contém só o microfone interno. Ou seja, sem configurar nada, a entrada já fica no Mac quando um fone conecta.
+
+## Uso
+
+Clique no ícone para abrir o menu.
+
+A primeira linha mostra o microfone em uso e o motivo. Abaixo vêm o volume, os microfones conectados e os comandos. A chave "MicPin+ ativo" pausa o app inteiro.
+
+### Escolher um microfone
+
+Clique em um microfone da lista:
+
+- com um fone (ou qualquer saída que não sejam os alto-falantes internos), ele vira a regra daquela saída;
+- nos alto-falantes internos, ele vai para o topo da reserva. Se estiver marcado como "nunca usar", a marca continua e ele é usado só até desconectar.
+
+"Apagar regra do ..." aparece quando a saída atual tem regra.
+
+### Troca rápida
+
+Alterna entre o microfone automático e um segundo microfone, por exemplo o do próprio fone para levantar no meio de uma chamada. Há três formas:
+
+- clicar na primeira linha do menu;
+- clicar no ícone com o botão direito, ou com Control;
+- o atalho global, que começa como ⌃⌥M e pode ser trocado ou removido nos Ajustes. Ele precisa ter Control, Option ou Command, ou ser uma tecla F.
+
+O automático é o que as regras 3 a 5 dariam. O segundo microfone é, nesta ordem, o que for diferente do automático:
+
+1. o último que você escolheu à mão com essa saída;
+2. o microfone do próprio fone;
+3. o primeiro permitido da reserva.
+
+Repetir a ação volta. A troca rápida também termina se o fone ou o microfone dela sumir, se a saída mudar ou se o app for reiniciado. Um sumiço de menos de um segundo, comum quando o fone Bluetooth muda de modo, não conta.
+
+Se não havia microfone automático, a volta devolve o que estava em uso antes, uma vez.
+
+### Por 1 hora ou até desconectar
+
+Passe o ponteiro sobre um microfone e use o submenu. Pelo teclado, Return abre o submenu.
+
+- **Usar por 1 hora:** o horário de fim conta mesmo com o Mac em repouso ou com o app reiniciado. Se o microfone for desconectado, a escolha fica suspensa e volta se ele reaparecer dentro da hora.
+- **Usar até desconectar:** termina quando o microfone some.
+
+Só uma escolha passageira vale por vez: a mais recente. "Voltar ao automático" aparece no menu enquanto houver uma, com o que falta.
+
+### Reserva e "nunca usar"
+
+Em Ajustes do MicPin+, cada microfone fica em um de três estados: na reserva, fora da lista ou nunca usar. A reserva é ordenada; arraste para mudar a ordem.
+
+Marcar "nunca usar automaticamente" (no submenu ou nos Ajustes) também apaga as regras que apontam para aquele microfone. Se você o escolher à mão depois, a regra volta. A troca rápida ainda pode oferecê-lo, porque é uma ação sua.
+
+### Volume de entrada
+
+O controle do menu ajusta o volume do microfone em uso. O valor é guardado por microfone e reaplicado quando o app abre, quando aquele microfone volta a ser a entrada ou quando é reconectado. Fora isso o app não mexe, então o ajuste automático de um app de chamada é respeitado. Com o MicPin+ pausado, nada é reaplicado.
+
+Alguns microfones não permitem ajuste; o menu diz isso no lugar do controle.
+
+### Avisos
+
+Um aviso curto aparece sob a barra de menu quando o microfone ou o motivo mudam, sem tirar o foco do que você está fazendo. Ele também aparece quando a troca rápida não tem para onde ir, quando o MicPin original é aberto e quando o app desiste de insistir (veja abaixo). "Mostrar avisos" desliga todos, menos o da troca rápida sem destino.
+
+### Ícone
+
+| Ícone | Significado |
 |---|---|
-| *Holding …* + switch | what it's doing, and the on/off switch for the whole app |
-| device list | pick the mic to keep — the blue badge marks it |
-| Open at login | start MicPin with your Mac |
-| Sound Settings… | opens the Sound pane |
-| Quit MicPin | ⌘Q |
+| microfone cheio | mantendo o microfone escolhido |
+| microfone cheio com um ponto | há uma escolha passageira |
+| microfone cortado | pausado |
+| microfone com um x | o microfone desejado não está conectado |
+| microfone vazado | nada escolhido, vale o macOS |
 
-Turn the top switch off when you genuinely want a different mic. Your choice is
-remembered, so switching back on resumes holding the same one.
+### Idioma
 
-Each device shows how it's connected — USB, Bluetooth, built-in, iPhone, virtual
-— which is often clearer than the name.
+Português (Brasil) é o padrão; inglês está disponível nos Ajustes.
 
-The menubar icon shows the state: a plain mic while holding one, crossed out when
-switched off, and marked when your chosen mic isn't plugged in. If it's unplugged
-MicPin steps aside and lets macOS choose, then takes over again when it's back.
+## Limites conhecidos
 
-**One thing to know:** Zoom, Teams and Google Meet remember their own microphone
-separately from the system one. MicPin can't reach those, so if one is set to the
-wrong mic, change it once inside that app.
+- Apps com um microfone fixo nas próprias configurações ignoram a entrada padrão. O MicPin+ não tem como mudar isso: ajuste dentro do app.
+- Mesmo apps configurados para o "padrão do sistema" podem não trocar no meio de uma chamada.
+- O app detecta atalho já usado pelo sistema ou registrado com exclusividade por outro app. Atalhos capturados de outras formas não têm como ser detectados.
+- O VoiceOver usa ⌃⌥ como as próprias teclas, então ⌃⌥M pode conflitar. Troque o atalho nos Ajustes.
+- Em Macs em que a saída P2 e os alto-falantes são o mesmo dispositivo (alguns Intel), o app não observa a troca entre os dois e pode só perceber no próximo evento de áudio. Isso não foi testado.
 
-## How it works
-
-MicPin listens for CoreAudio notifications
-(`kAudioHardwarePropertyDefaultInputDevice` and `kAudioHardwarePropertyDevices`)
-rather than polling, so it costs nothing while idle and reacts in the same run
-loop turn as the change — fast enough that an app opening the mic never sees the
-wrong device.
-
-macOS sometimes sets the default input a beat *after* announcing a device change,
-overwriting what was just set, so each event is re-checked at 0.4s, 1.0s and
-2.5s. Waking from sleep re-checks too.
-
-Your choice is stored by CoreAudio UID, falling back to the device name. A USB
-device's UID includes the port it's plugged into, so moving the receiver to
-another port changes it — the name is what covers that.
-
-## Command line
+## Linha de comando
 
 ```sh
-MicPin=/Applications/MicPin.app/Contents/MacOS/MicPin
-$MicPin --status
-$MicPin --register-login-item
-$MicPin --unregister-login-item
+MicPinPlus="/Applications/MicPin+.app/Contents/MacOS/MicPinPlus"
+"$MicPinPlus" --status
+"$MicPinPlus" --devices
+"$MicPinPlus" --register-login-item
+"$MicPinPlus" --unregister-login-item
 ```
 
-`--status` reports everything without launching the app (`*` is the current
-default):
+`--status` e `--devices` só leem. O `*` marca a entrada atual.
 
 ```
-pinned:         Wireless Mic Rx
-connected:      yes
-paused:         no
-default input:  Wireless Mic Rx
-holding:        yes
-running:        yes
-inputs:
-    iPhone 12 mini Microphone
-  * Wireless Mic Rx
-    BlackHole 2ch
+saída atual:    Fone Bluetooth
+entrada atual:  Microfone (MacBook Pro)
+regra aplicada: Fone Bluetooth → Microfone (MacBook Pro)
+motivo:         Regra do Fone Bluetooth
+troca ativa:    (nenhum)
+reserva:        Microfone (MacBook Pro)
+nunca usar:     (nenhum)
+pausado:        não
+em execução:    sim
+entradas:
+    Fone Bluetooth
+  * Microfone (MacBook Pro)
 ```
 
-Settings live in `~/Library/Preferences/com.chitranu.micpin.plist`:
+Trecho de `--devices`:
+
+```
+Fone Bluetooth [saída padrão]
+  UID:                AA-BB-CC-DD-EE-FF:output
+  transporte:         Bluetooth
+  canais:             entrada 0, saída 2
+  taxa de amostragem: 48000 Hz
+  microfone pareado:  Fone Bluetooth
+Microfone (MacBook Pro) [entrada padrão]
+  UID:                BuiltInMicrophoneDevice
+  transporte:         integrado
+  canais:             entrada 1, saída 0
+  taxa de amostragem: 48000 Hz
+  volume de entrada:  ajustável (controle principal), 70%
+```
+
+## Como funciona
+
+O app reage a eventos do CoreAudio (lista de dispositivos, entrada padrão, saída padrão) e ao Mac acordando; não fica consultando em laço. Como o macOS às vezes muda a entrada um instante depois do evento, ele confere de novo em 0,4 s, 1,0 s e 2,5 s.
+
+Dispositivos são reconhecidos pelo UID e, se o UID mudou, pelo nome.
+
+Fones costumam aparecer como dois dispositivos, um de saída e um de entrada. Para achar o microfone de um fone, o app compara o UID, os dispositivos relacionados que o CoreAudio informa, o começo do UID nos dispositivos Bluetooth e, por último, um nome igual que não seja ambíguo.
+
+Se outro programa ficar retomando a entrada, depois de 5 restaurações em 5 segundos o MicPin+ para de insistir, até que os dispositivos mudem, o Mac acorde ou você faça alguma ação.
+
+Só uma cópia do app roda por vez.
+
+## Desinstalar
 
 ```sh
-defaults read com.chitranu.micpin
+"/Applications/MicPin+.app/Contents/MacOS/MicPinPlus" --unregister-login-item
+pkill -x MicPinPlus
+rm -rf "/Applications/MicPin+.app"
+defaults delete io.github.wendersonrodrigues.micpinplus
 ```
 
-## Uninstall
+## Desenvolvimento
 
 ```sh
-brew uninstall --cask micpin        # add --zap to remove settings too
+./build.sh                                   # instala em /Applications
+./build.sh "$HOME/Applications/MicPin+.app"  # ou em outro lugar
+UNIVERSAL=1 ./build.sh                       # arm64 + x86_64
+./test.sh                                    # testes, sem XCTest
 ```
 
-Or by hand:
+O `build.sh` só substitui uma versão anterior do próprio MicPin+, e encerra o app se ele estiver rodando.
+
+| Arquivo | Conteúdo |
+|---|---|
+| `Sources/Decision.swift` | toda a lógica de escolha, sem CoreAudio |
+| `Sources/Audio.swift` | leitura e escrita no CoreAudio |
+| `Sources/App.swift` | o controlador: eventos, temporizadores, ações |
+| `Sources/Menu.swift`, `Settings.swift`, `Notice.swift` | interface |
+| `Sources/HotKey.swift` | atalho global |
+| `Sources/Preferences.swift`, `Strings.swift` | preferências e textos |
+| `Sources/main.swift` | opções de linha de comando e início do app |
+| `Tests/` | testes e o renderizador da interface |
+
+Para desenhar o menu, os Ajustes, os avisos e os ícones em PNG, com dispositivos inventados e sem abrir o app:
 
 ```sh
-/Applications/MicPin.app/Contents/MacOS/MicPin --unregister-login-item
-pkill -x MicPin
-rm -rf /Applications/MicPin.app
-defaults delete com.chitranu.micpin
+./test.sh render /tmp/micpinplus
+cp /tmp/micpinplus/screenshot.png Resources/screenshot.png   # atualiza a imagem deste README
 ```
 
-Turn off the login item before deleting the app, or an empty entry is left behind
-in System Settings → Login Items.
+O ícone vem de `Resources/icon.svg`; depois de editar, rode `Resources/make-icon.sh`.
 
-## Build from source
+## Créditos
 
-```sh
-./build.sh                        # → /Applications/MicPin.app
-./build.sh ~/Applications/MicPin.app
-UNIVERSAL=1 ./build.sh            # arm64 + x86_64
-```
-
-If you installed with Homebrew, `build.sh` refuses to overwrite that copy —
-building over it would leave Homebrew's records pointing at a version that is no
-longer there. Build to another path, `brew uninstall --cask micpin`, or set
-`FORCE=1`.
-
-One `swiftc` call over [one file](Sources/MicPin.swift). No Xcode project, no
-package manager, no dependencies — just the command line tools.
-
-Built and tested on macOS 27 on Apple silicon, and on macOS 15 in CI. The Intel
-half is built but has never been run on an actual Intel Mac — reports welcome.
-
-A local build only opens cleanly on the machine that built it. Shipping it
-elsewhere needs Apple signing; see [docs/RELEASING.md](docs/RELEASING.md).
-
-## Contributing
-
-Issues and pull requests welcome — it's one ~470 line file, so it's quick to find
-your way around. `./doctor.sh` checks your setup and says what's missing.
-
-The icon is drawn in [`Resources/icon.svg`](Resources/icon.svg); run
-`Resources/make-icon.sh` after changing it.
-
-## Prior art
-
-The idea comes from [this post](https://www.bbss.dev/posts/macos-default-input/),
-which does the opposite — a shell loop that *bans* one bad device once a second.
-Banning doesn't scale: block the headset and AirPods still take over, block those
-and the iPhone mic does. MicPin holds the one you want instead.
-
-## License
-
-[MIT](LICENSE)
+O MicPin+ é um fork do [MicPin](https://github.com/IamSwap/micpin), de Swapnil Bhavsar, distribuído sob a licença MIT. O arquivo [LICENSE](LICENSE) original é mantido.

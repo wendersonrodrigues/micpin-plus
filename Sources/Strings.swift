@@ -170,10 +170,39 @@ enum L10n {
     static var statusPaused: String { t("pausado", "paused") }
     static var statusRunning: String { t("em execução", "running") }
     static var statusInputs: String { t("entradas", "inputs") }
+    static var statusNotInEffect: String { t("sem efeito agora", "not in effect now") }
     static var none: String { t("(nenhum)", "(none)") }
     static var unknown: String { t("desconhecida", "unknown") }
 
     static func yesNo(_ value: Bool) -> String {
         value ? t("sim", "yes") : t("não", "no")
     }
+
+    // MARK: --devices
+
+    static var defaultInput: String { t("entrada padrão", "default input") }
+    static var defaultOutput: String { t("saída padrão", "default output") }
+    static var devicesTransport: String { t("transporte", "transport") }
+    static var devicesChannels: String { t("canais", "channels") }
+    static var devicesSampleRate: String { t("taxa de amostragem", "sample rate") }
+    static var devicesVolume: String { t("volume de entrada", "input volume") }
+    static var devicesPairedMic: String { t("microfone pareado", "paired mic") }
+
+    static func channels(input: UInt32, output: UInt32) -> String {
+        t("entrada \(input), saída \(output)", "input \(input), output \(output)")
+    }
+
+    static func volume(onMainControl: Bool, percent: Int) -> String {
+        let control = onMainControl ? t("controle principal", "main control") : t("por canal", "per channel")
+
+        return t("ajustável (\(control)), \(percent)%", "adjustable (\(control)), \(percent)%")
+    }
+
+    static var volumeNotAdjustable: String { t("não ajustável", "not adjustable") }
+
+    static var transportBuiltIn: String { t("integrado", "built-in") }
+    static var transportContinuity: String { t("iPhone (Continuidade)", "iPhone (Continuity)") }
+    static var transportVirtual: String { t("virtual", "virtual") }
+    static var transportAggregate: String { t("agregado", "aggregate") }
+    static var transportOther: String { t("outro", "other") }
 }
