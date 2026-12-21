@@ -20,6 +20,8 @@ struct Render {
                 let name = "\(language.rawValue)-\(theme)"
 
                 menu(scenes(), to: directory.appendingPathComponent("menu-\(name).png"))
+                menu(quickScenes(), to: directory.appendingPathComponent("quick-\(name).png"), pointedAt: true)
+                icons(to: directory.appendingPathComponent("icons-\(name).png"))
 
                 let settings = SettingsController(SettingsActions(state: { headsetState() }))
                 save(settings.window.contentView!, to: directory.appendingPathComponent("settings-\(name).png"))
@@ -57,14 +59,59 @@ struct Render {
                                 mic: DeviceRef(uid: "fifine", name: "fifine Microphone"))]
 
         return [
-            MenuModel(state: headsetState(), devices: devices),
+            MenuModel(state: headsetState(), devices: devices, shortcut: HotKey.standard.display),
             MenuModel(state: speakers, devices: devices),
             MenuModel(state: unplugged, devices: devices, isOriginalRunning: true),
         ]
     }
 
+    /// The quick-switch row under the pointer: going, coming back after a timed
+    /// choice, and with nowhere to go.
+    static func quickScenes() -> [MenuModel] {
+        var away = headsetState()
+        away.quickSwitch()
+        away.currentMicUID = away.override?.mic.uid
+
+        var timed = headsetState()
+        timed.override = Override(kind: .until(timed.now + 42 * 60), mic: DeviceRef(devices[1].mic),
+                                  outputUID: nil)
+        timed.currentMicUID = "AA:input"
+
+        var alone = headsetState()
+        alone.output = Output(uid: "BuiltInSpeakerDevice", name: "Alto-falantes", transport: .builtIn,
+                              isInternalSpeaker: true)
+        alone.mics = [devices[0].mic]
+
+        return [
+            MenuModel(state: headsetState(), devices: devices, shortcut: HotKey.standard.display),
+            MenuModel(state: away, devices: devices, shortcut: HotKey.standard.display),
+            MenuModel(state: timed, devices: devices),
+            MenuModel(state: alone, devices: [devices[0]], shortcut: HotKey.standard.display),
+        ]
+    }
+
+    static func icons(to url: URL) {
+        var paused = headsetState()
+        paused.isPaused = true
+        var missing = headsetState()
+        missing.mics = []
+        var passing = headsetState()
+        passing.quickSwitch()
+
+        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: 160, height: 32))
+
+        for (index, state) in [headsetState(), paused, missing, passing].enumerated() {
+            let view = NSImageView(frame: NSRect(x: 8 + CGFloat(index) * 40, y: 4, width: 28, height: 24))
+            view.image = statusImage(state)
+            view.contentTintColor = .labelColor
+            sheet.addSubview(view)
+        }
+
+        save(sheet, to: url)
+    }
+
     /// Stacks each scene's rows as the menu would, side by side.
-    static func menu(_ models: [MenuModel], to url: URL) {
+    static func menu(_ models: [MenuModel], to url: URL, pointedAt: Bool = false) {
         // A released item takes its view with it, so hold them until saved.
         var alive: [NSMenuItem] = []
         defer { withExtendedLifetime(alive) {} }
@@ -81,6 +128,7 @@ struct Render {
             for (item, height) in zip(items, heights) {
                 y -= height
                 let view = item.view ?? Separator(frame: NSRect(x: 0, y: 0, width: width, height: height))
+                (view as? QuickSwitchRowView)?.looksPointedAt = pointedAt
                 let slot = NSView(frame: NSRect(x: 0, y: y, width: width, height: height))
                 slot.addSubview(view)
                 column.addSubview(slot)

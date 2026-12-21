@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private var settings: SettingsController?
+    private var hotKeys: HotKeyCenter?
+    private var isShortcutTaken = false
 
     private var grace = OverrideGrace()
     private var fight = FightGuard()
@@ -37,7 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.delegate = self
         menu.autoenablesItems = false
-        statusItem.menu = menu
+
+        // The menu is attached only while it is open: with one set, a status
+        // item never reports which button was clicked.
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusClicked)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+
+        hotKeys = HotKeyCenter { [weak self] in self?.quickSwitch() }
+        registerShortcut()
 
         // A quick switch belongs to the moment it was made in.
         if Prefs.override?.kind == .quick {
@@ -78,6 +88,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func handleWake() {
         hardwareChanged()
+    }
+
+    // MARK: Status item
+
+    @objc private func statusClicked() {
+        // Keyboard and VoiceOver activation arrive without a mouse event and
+        // get the menu.
+        if let event = NSApp.currentEvent,
+           event.type == .rightMouseDown
+            || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            quickSwitch()
+            return
+        }
+
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        DispatchQueue.main.async { [weak self] in self?.statusItem.menu = nil }
+    }
+
+    // MARK: Quick switch
+
+    private func quickSwitch() {
+        var state = State.current(Audio.inputDevices())
+
+        guard state.quickSwitch() != nil else {
+            NSLog("MicPinPlus: no other microphone to switch to")
+            return
+        }
+
+        apply(state)
+    }
+
+    @discardableResult
+    private func registerShortcut() -> Bool {
+        isShortcutTaken = hotKeys?.register(Prefs.hotKey) == false
+
+        return !isShortcutTaken
+    }
+
+    /// Keeps the previous shortcut when the new one is not available.
+    private func setShortcut(_ hotKey: HotKey?) -> Bool {
+        guard hotKeys?.register(hotKey) == true else {
+            registerShortcut()
+            return false
+        }
+
+        Prefs.hotKey = hotKey
+        isShortcutTaken = false
+
+        return true
     }
 
     // MARK: Enforcement
@@ -169,22 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshIcon(_ state: State) {
-        let symbol: String
-
-        if state.isPaused {
-            symbol = "mic.slash.fill"
-        } else if state.isWantedMicMissing {
-            symbol = "mic.badge.xmark.fill"
-        } else if decide(state).mic == nil {
-            symbol = "mic"
-        } else {
-            symbol = "mic.fill"
-        }
-
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "MicPin+")
-            ?? NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "MicPin+")
-        image?.isTemplate = true
-        statusItem.button?.image = image
+        statusItem.button?.image = statusImage(state)
     }
 
     // MARK: Menu
@@ -194,13 +242,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let devices = Audio.inputDevices()
         let model = MenuModel(state: State.current(devices), devices: devices,
-                              isOriginalRunning: !BundleID.running(BundleID.original).isEmpty)
+                              isOriginalRunning: !BundleID.running(BundleID.original).isEmpty,
+                              shortcut: isShortcutTaken ? nil : Prefs.hotKey?.display)
 
         menuItems(model, menuActions()).forEach(menu.addItem)
     }
 
+    // NSMenu moves the keyboard highlight without redrawing custom views.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        menu.items.forEach { $0.view?.needsDisplay = true }
+    }
+
     private func menuActions() -> MenuActions {
         MenuActions(
+            quickSwitch: { [weak self] in
+                self?.quickSwitch()
+            },
+            returnToAutomatic: { [weak self] in
+                self?.change { $0.override = nil }
+            },
             choose: { [weak self] mic in
                 self?.change { $0.choose(mic) }
             },
@@ -236,7 +296,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settings == nil {
             settings = SettingsController(SettingsActions(
                 state: { State.current(Audio.inputDevices()) },
-                apply: { [weak self] in self?.apply($0) }
+                apply: { [weak self] in self?.apply($0) },
+                isShortcutTaken: { [weak self] in self?.isShortcutTaken ?? false },
+                setShortcut: { [weak self] in self?.setShortcut($0) ?? false },
+                // While recording, the shortcut has to reach the window.
+                setRecording: { [weak self] recording in
+                    if recording {
+                        self?.hotKeys?.unregister()
+                    } else {
+                        self?.registerShortcut()
+                    }
+                }
             ))
         }
 

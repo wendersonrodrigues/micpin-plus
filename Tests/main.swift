@@ -583,6 +583,28 @@ test("choosing a blocked mic on the speakers keeps it blocked") {
     expect(decide(s), Decision(mic: fifine, reason: .untilDisconnect))
 }
 
+test("quick switch goes to the headset mic and back") {
+    var s = state { $0.rules = [rule(soundcoreOut, builtIn)] }
+
+    expect(s.quickSwitch(), .switchTo(soundcore))
+    expect(s.override, quick(soundcore, on: soundcoreOut))
+    expect(s.lastManual, [soundcoreOut.uid: ref(soundcore)])
+    expect(decide(s), Decision(mic: soundcore, reason: .quickSwitch))
+
+    expect(s.quickSwitch(), .backTo(builtIn))
+    expect(s.override, nil)
+    // Going back is not a manual choice.
+    expect(s.lastManual, [soundcoreOut.uid: ref(soundcore)])
+    expect(s.quickSwitch(), .switchTo(soundcore))
+}
+
+test("a quick switch with nowhere to go changes nothing") {
+    var s = state(mics: [builtIn], output: speakers)
+
+    expect(s.quickSwitch(), nil)
+    expect(s.override, nil)
+}
+
 test("blocking a mic drops the override that uses it") {
     var s = state { $0.override = untilDisconnect(airPods) }
     s.setListState(.blocked, for: ref(airPods))

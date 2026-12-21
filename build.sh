@@ -51,6 +51,7 @@ compile() {
         -O \
         -target "$1-apple-macos13.0" \
         -framework AppKit \
+        -framework Carbon \
         -framework CoreAudio \
         -framework ServiceManagement \
         -o "$2" \

@@ -7,9 +7,13 @@ struct MenuModel {
     var state: State
     var devices: [AudioDevice]
     var isOriginalRunning = false
+    /// The shortcut as shown, when it is registered.
+    var shortcut: String?
 }
 
 struct MenuActions {
+    var quickSwitch: () -> Void = {}
+    var returnToAutomatic: () -> Void = {}
     var choose: (Mic) -> Void = { _ in }
     var setListState: (MicListState, Mic) -> Void = { _, _ in }
     var deleteRule: (Output) -> Void = { _ in }
@@ -54,12 +58,28 @@ func menuItems(_ model: MenuModel, _ actions: MenuActions) -> [NSMenuItem] {
     var labels = [L10n.appEnabled, L10n.appSettings, L10n.soundSettings, L10n.quit]
     labels += model.devices.map(\.name) + [absent].compactMap { $0 }
     labels += headset.map { [L10n.deleteRule($0.name)] } ?? []
-    let width = Style.menuWidth(labels)
+
+    let quick = QuickRow(state)
+    let quickWidth = Style.quickWidth([quick.title, quick.action].compactMap { $0 }, shortcut: model.shortcut)
+    let width = max(Style.menuWidth(labels), quickWidth)
 
     // The mic being held; while paused, the one that would be.
     let active = (state.isPaused ? automatic(state) : decide(state)).mic ?? state.currentMic
 
-    var items = [viewItem(SectionHeaderView(title: header, width: width))]
+    let quickItem = ClosureItem(quick.accessibilityLabel, run: actions.quickSwitch)
+    quickItem.isEnabled = quick.isEnabled
+    quickItem.view = QuickSwitchRowView(quick, shortcut: model.shortcut, width: width)
+
+    var items: [NSMenuItem] = [quickItem]
+
+    if let override = state.override {
+        items.append(actionItem(L10n.returnToAutomatic, width: width,
+                                shortcut: L10n.remaining(override.kind, now: state.now),
+                                run: actions.returnToAutomatic))
+    }
+
+    items.append(.separator())
+    items.append(viewItem(SectionHeaderView(title: header, width: width)))
 
     for device in model.devices {
         items.append(deviceItem(device, isActive: device.uid == active?.uid, state: state,
@@ -152,6 +172,79 @@ private func deviceItem(_ device: AudioDevice, isActive: Bool, state: State, wid
     return item
 }
 
+/// What the quick-switch row says, at rest and when pointed at.
+struct QuickRow {
+    let title: String
+    let subtitle: String
+    /// Shown in place of the title on hover or keyboard highlight.
+    let action: String?
+    let isEnabled: Bool
+
+    init(_ state: State) {
+        let target = quickSwitchTarget(state)
+
+        title = state.currentMic?.name ?? L10n.unknownMic
+        subtitle = L10n.reason(decide(state).reason)
+        isEnabled = target != nil
+
+        switch target {
+        case .switchTo(let mic):
+            action = L10n.switchTo(mic.name)
+        case .backTo(let mic):
+            action = mic.map { L10n.backTo($0.name) } ?? L10n.returnToAutomatic
+        case nil:
+            action = state.isPaused ? nil : L10n.noOtherMic
+        }
+    }
+
+    var accessibilityLabel: String {
+        [action, L10n.currently(title, subtitle)].compactMap { $0 }.joined(separator: ". ")
+    }
+}
+
+// MARK: - Status icon
+
+func statusImage(_ state: State) -> NSImage? {
+    let symbol: String
+
+    if state.isPaused {
+        symbol = "mic.slash.fill"
+    } else if state.isWantedMicMissing {
+        symbol = "mic.fill.badge.xmark"
+    } else if decide(state).mic == nil {
+        symbol = "mic"
+    } else {
+        symbol = "mic.fill"
+    }
+
+    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "MicPin+")
+        ?? NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "MicPin+")
+
+    guard let image, !state.isPaused, state.overrideMic != nil else {
+        image?.isTemplate = true
+        return image
+    }
+
+    // A dot in the corner says the choice is a passing one.
+    let size = NSSize(width: image.size.width + 4, height: image.size.height)
+    let dotted = NSImage(size: size, flipped: false) { _ in
+        image.draw(in: NSRect(origin: .zero, size: image.size))
+
+        let dot = NSRect(x: size.width - 6, y: 0, width: 6, height: 6)
+        NSGraphicsContext.current?.compositingOperation = .clear
+        NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+        NSColor.black.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+
+        return true
+    }
+    dotted.isTemplate = true
+    dotted.accessibilityDescription = "MicPin+"
+
+    return dotted
+}
+
 // MARK: - Menu row views
 
 // A stock NSMenu cannot look like the Sound or Bluetooth panels in Control
@@ -160,6 +253,8 @@ private func deviceItem(_ device: AudioDevice, isActive: Bool, state: State, wid
 
 enum Style {
     static let rowHeight: CGFloat = 32
+    static let quickRowHeight: CGFloat = 46
+    static let quickBadge: CGFloat = 28
     static let headerHeight: CGFloat = 24
     static let badge: CGFloat = 22
     static let inset: CGFloat = 14
@@ -171,6 +266,14 @@ enum Style {
     static let maxWidth: CGFloat = 340
 
     static var font: NSFont { .menuFont(ofSize: 0) }
+    static var subtitleFont: NSFont { .systemFont(ofSize: NSFont.smallSystemFontSize) }
+
+    static func quickWidth(_ titles: [String], shortcut: String?) -> CGFloat {
+        let text = titles.map { textWidth($0) }.max() ?? 0
+        let trailing = shortcut.map { textWidth($0) + gap } ?? 0
+
+        return min(maxWidth, inset + quickBadge + gap + text + trailing + inset)
+    }
 
     /// Control Centre lightens a hovered row with a translucent wash so the
     /// blur behind still shows. Sampling a native panel: background #787878,
@@ -386,6 +489,62 @@ final class DeviceRowView: HighlightingRowView {
         }
 
         activate()
+    }
+}
+
+/// The mic in use and why, which becomes the swap action when pointed at.
+final class QuickSwitchRowView: HighlightingRowView {
+    private let row: QuickRow
+    private let shortcut: String?
+
+    /// Lets the renderer draw the pointed-at look.
+    var looksPointedAt = false
+
+    init(_ row: QuickRow, shortcut: String?, width: CGFloat) {
+        self.row = row
+        self.shortcut = shortcut
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.quickRowHeight))
+        isEnabledRow = row.isEnabled
+        toolTip = row.title
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(row.accessibilityLabel)
+        setAccessibilityEnabled(row.isEnabled)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isHighlightedRow: Bool {
+        isEnabledRow && (looksPointedAt || super.isHighlightedRow)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        let badge = NSRect(x: Style.inset, y: (bounds.height - Style.quickBadge) / 2,
+                           width: Style.quickBadge, height: Style.quickBadge)
+        NSColor.quaternaryLabelColor.setFill()
+        NSBezierPath(ovalIn: badge).fill()
+        drawSymbol("arrow.uturn.backward", at: NSPoint(x: badge.midX, y: badge.midY), size: 12,
+                   colour: row.isEnabled ? .labelColor : .tertiaryLabelColor)
+
+        // A row with nothing to offer still explains itself under the pointer.
+        let isPointedAt = looksPointedAt || isHovered || isHighlightedRow
+        let title = isPointedAt ? row.action ?? row.title : row.title
+
+        let x = badge.maxX + Style.gap
+        let shortcutWidth = shortcut.map { Style.textWidth($0) } ?? 0
+        let trailing = Style.inset + (shortcut == nil ? 0 : shortcutWidth + Style.gap)
+
+        drawLabel(title, x: x, midY: bounds.midY + 8, maxWidth: bounds.width - x - trailing, colour: .labelColor)
+        drawLabel(row.subtitle, x: x, midY: bounds.midY - 9, maxWidth: bounds.width - x - trailing,
+                  colour: .secondaryLabelColor, font: Style.subtitleFont)
+
+        if let shortcut {
+            drawLabel(shortcut, x: bounds.width - Style.inset - shortcutWidth, midY: bounds.midY,
+                      maxWidth: shortcutWidth, colour: .secondaryLabelColor)
+        }
     }
 }
 

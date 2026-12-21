@@ -10,6 +10,7 @@ enum Prefs {
     private static let blockedKey = "blocked"
     private static let lastManualKey = "lastManual"
     private static let overrideKey = "override"
+    private static let hotKeyKey = "hotKey"
 
     static var isPaused: Bool {
         get { UserDefaults.standard.bool(forKey: pausedKey) }
@@ -46,6 +47,15 @@ enum Prefs {
     static var override: Override? {
         get { load(overrideKey) }
         set { store(newValue, overrideKey) }
+    }
+
+    /// Never set means the default; cleared by the user is stored as empty.
+    static var hotKey: HotKey? {
+        get { UserDefaults.standard.object(forKey: hotKeyKey) == nil ? .standard : load(hotKeyKey) }
+        set {
+            UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) } ?? Data(),
+                                      forKey: hotKeyKey)
+        }
     }
 
     /// Writes back everything a user action can change.

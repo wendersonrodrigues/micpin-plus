@@ -29,6 +29,22 @@ enum L10n {
     static var inUse: String { t("em uso", "in use") }
     static var notInUse: String { t("não está em uso", "not in use") }
 
+    static var returnToAutomatic: String { t("Voltar ao automático", "Back to automatic") }
+    static var noOtherMic: String { t("Nenhum outro microfone para trocar", "No other mic to switch to") }
+    static var unknownMic: String { t("Microfone desconhecido", "Unknown microphone") }
+
+    static func switchTo(_ name: String) -> String {
+        t("Trocar para \(name)", "Switch to \(name)")
+    }
+
+    static func backTo(_ name: String) -> String {
+        t("Voltar para \(name)", "Back to \(name)")
+    }
+
+    static func currently(_ name: String, _ reason: String) -> String {
+        t("Em uso: \(name), \(reason)", "In use: \(name), \(reason)")
+    }
+
     static func microphoneWith(_ output: String) -> String {
         t("Microfone com \(output)", "Microphone with \(output)")
     }
@@ -60,6 +76,18 @@ enum L10n {
     static var neverUseShort: String { t("Nunca usar", "Never use") }
     static var loginItemFailed: String {
         t("Não foi possível alterar o item de início", "Couldn’t change the login item")
+    }
+
+    // MARK: Shortcut
+
+    static var shortcutLabel: String { t("Troca rápida:", "Quick switch:") }
+    static var noShortcut: String { t("Sem atalho", "No shortcut") }
+    static var typeShortcut: String { t("Digite o atalho…", "Type the shortcut…") }
+    static var clear: String { t("Limpar", "Clear") }
+    static var spaceKey: String { t("Espaço", "Space") }
+
+    static func shortcutInUse(_ shortcut: String) -> String {
+        t("\(shortcut) já está em uso", "\(shortcut) is already in use")
     }
 
     // MARK: Reasons and overrides

@@ -435,6 +435,25 @@ extension State {
         isPaused = false
     }
 
+    /// Flips between the automatic mic and the alternative. nil means there
+    /// was nothing to flip to and nothing changed.
+    @discardableResult
+    mutating func quickSwitch() -> QuickTarget? {
+        let target = quickSwitchTarget(self)
+
+        switch target {
+        case .switchTo(let mic):
+            override = Override(kind: .quick, mic: DeviceRef(mic), outputUID: output?.uid)
+            rememberManual(DeviceRef(mic))
+        case .backTo:
+            override = nil
+        case nil:
+            break
+        }
+
+        return target
+    }
+
     mutating func setListState(_ listState: MicListState, for ref: DeviceRef) {
         lists.set(listState, for: ref, in: mics)
 

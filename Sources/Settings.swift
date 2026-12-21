@@ -6,15 +6,21 @@ struct SettingsActions {
     var state: () -> State
     var apply: (State) -> Void = { _ in }
     var languageChanged: () -> Void = {}
+    var isShortcutTaken: () -> Bool = { false }
+    var setShortcut: (HotKey?) -> Bool = { _ in true }
+    var setRecording: (Bool) -> Void = { _ in }
 }
 
-final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
 
     private let actions: SettingsActions
     private var table = NSTableView()
     private var state: State
     private var rows: [MicRow] = []
+    private let recorder = NSButton()
+    private let warning = NSTextField(labelWithString: "")
+    private var keyMonitor: Any?
 
     private static let width: CGFloat = 480
     private static let dragType = NSPasteboard.PasteboardType("io.github.wendersonrodrigues.micpinplus.row")
@@ -26,6 +32,7 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         super.init()
 
         window.isReleasedWhenClosed = false
+        window.delegate = self
         rebuild()
         window.center()
     }
@@ -44,6 +51,7 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     // Labels are set once, so a new language means new views.
     private func rebuild() {
+        stopRecording()
         window.title = L10n.settingsTitle
 
         let language = NSPopUpButton()
@@ -60,6 +68,8 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         let form = NSGridView(views: [
             [NSTextField(labelWithString: L10n.languageLabel), language],
             [NSGridCell.emptyContentView, login],
+            [NSTextField(labelWithString: L10n.shortcutLabel), shortcutControls()],
+            [NSGridCell.emptyContentView, warning],
         ])
         form.column(at: 0).xPlacement = .trailing
         form.rowAlignment = .firstBaseline
@@ -84,6 +94,103 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         window.contentView = stack
         window.setContentSize(stack.fittingSize)
         reload()
+    }
+
+    // MARK: Shortcut
+
+    private func shortcutControls() -> NSView {
+        recorder.bezelStyle = .rounded
+        recorder.target = self
+        recorder.action = #selector(recordShortcut)
+
+        let clear = NSButton(title: L10n.clear, target: self, action: #selector(clearShortcut))
+
+        warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        warning.textColor = .systemRed
+        showShortcut()
+
+        if actions.isShortcutTaken(), let hotKey = Prefs.hotKey {
+            warn(L10n.shortcutInUse(hotKey.display))
+        } else {
+            warn(nil)
+        }
+
+        let row = NSStackView(views: [recorder, clear])
+        row.spacing = 8
+
+        return row
+    }
+
+    private func showShortcut() {
+        recorder.title = Prefs.hotKey?.display ?? L10n.noShortcut
+        recorder.setAccessibilityLabel("\(L10n.shortcutLabel) \(recorder.title)")
+    }
+
+    private func warn(_ text: String?) {
+        warning.stringValue = text ?? " "
+    }
+
+    @objc private func recordShortcut() {
+        guard keyMonitor == nil else {
+            return
+        }
+
+        actions.setRecording(true)
+        recorder.title = L10n.typeShortcut
+        warn(nil)
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.record(event)
+            return nil
+        }
+    }
+
+    private func record(_ event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+        // Escape on its own cancels.
+        if event.keyCode == 53, modifiers.isEmpty {
+            stopRecording()
+            return
+        }
+
+        guard let hotKey = HotKey(event: event) else {
+            return
+        }
+
+        stopRecording()
+
+        if !actions.setShortcut(hotKey) {
+            warn(L10n.shortcutInUse(hotKey.display))
+        }
+
+        showShortcut()
+    }
+
+    private func stopRecording() {
+        guard let monitor = keyMonitor else {
+            return
+        }
+
+        NSEvent.removeMonitor(monitor)
+        keyMonitor = nil
+        actions.setRecording(false)
+        showShortcut()
+    }
+
+    @objc private func clearShortcut() {
+        stopRecording()
+        _ = actions.setShortcut(nil)
+        warn(nil)
+        showShortcut()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        stopRecording()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopRecording()
     }
 
     private func micTable() -> NSView {
