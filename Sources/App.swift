@@ -196,7 +196,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func evaluate() {
         let devices = Audio.inputDevices()
         var state = State.current(devices)
-        volumeGate.observe(connected: devices.map(\.uid))
 
         // Pausing and resuming are the user's own doing, not news.
         if state.isPaused != wasPaused {
@@ -302,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applyVolume(_ state: State, devices: [AudioDevice]) {
         guard !state.isPaused,
-              let uid = volumeGate.settle(on: state.currentMic?.uid),
+              let uid = volumeGate.settle(on: state.currentMic?.uid, connected: devices.map(\.uid)),
               let volume = Prefs.volumes[uid],
               let device = devices.first(where: { $0.uid == uid }) else {
             return

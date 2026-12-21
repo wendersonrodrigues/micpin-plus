@@ -733,61 +733,57 @@ test("the wanted mic is missing for the override, the rule or the first reserve"
 
 // MARK: - VolumeGate
 
+let allUIDs = everyMic.map(\.uid)
+
 test("the volume is due at launch and not on rechecks") {
     var gate = VolumeGate()
 
-    expect(gate.settle(on: builtIn.uid), builtIn.uid)
-    gate.observe(connected: [builtIn.uid])
-    expect(gate.settle(on: builtIn.uid), nil)
+    expect(gate.settle(on: builtIn.uid, connected: allUIDs), builtIn.uid)
+    expect(gate.settle(on: builtIn.uid, connected: allUIDs), nil)
 }
 
 test("a gain changed by a call app afterwards is left alone") {
     var gate = VolumeGate()
-    _ = gate.settle(on: fifine.uid)
+    _ = gate.settle(on: fifine.uid, connected: allUIDs)
 
     // Nothing about the mic changes, however often things are re-evaluated.
     for _ in 0..<5 {
-        gate.observe(connected: [fifine.uid, builtIn.uid])
-        expect(gate.settle(on: fifine.uid), nil)
+        expect(gate.settle(on: fifine.uid, connected: allUIDs), nil)
     }
 }
 
 test("each change of mic is a new activation") {
     var gate = VolumeGate()
-    _ = gate.settle(on: builtIn.uid)
+    _ = gate.settle(on: builtIn.uid, connected: allUIDs)
 
-    expect(gate.settle(on: fifine.uid), fifine.uid)
-    expect(gate.settle(on: builtIn.uid), builtIn.uid)
+    expect(gate.settle(on: fifine.uid, connected: allUIDs), fifine.uid)
+    expect(gate.settle(on: builtIn.uid, connected: allUIDs), builtIn.uid)
 }
 
-test("a dispute that ends where it began does not reapply") {
+// A dispute or a codec flicker that is over before things are quiet never
+// reaches the gate, so all it sees is the same mic again.
+test("a flicker between settled moments does not reapply") {
     var gate = VolumeGate()
-    _ = gate.settle(on: builtIn.uid)
+    _ = gate.settle(on: airPods.uid, connected: allUIDs)
 
-    // The other mic was never the settled one.
-    gate.observe(connected: [builtIn.uid, airPods.uid])
-    gate.observe(connected: [builtIn.uid, airPods.uid])
-
-    expect(gate.settle(on: builtIn.uid), nil)
+    expect(gate.settle(on: airPods.uid, connected: allUIDs), nil)
 }
 
-test("a mic that disappeared and came back is due again") {
+test("a mic missing at a settled moment is due again when it returns") {
     var gate = VolumeGate()
-    _ = gate.settle(on: fifine.uid)
-    gate.observe(connected: [builtIn.uid])
-    gate.observe(connected: [builtIn.uid, fifine.uid])
+    _ = gate.settle(on: fifine.uid, connected: allUIDs)
+    expect(gate.settle(on: nil, connected: [builtIn.uid]), nil)
 
-    expect(gate.settle(on: fifine.uid), fifine.uid)
-    expect(gate.settle(on: fifine.uid), nil)
+    expect(gate.settle(on: fifine.uid, connected: allUIDs), fifine.uid)
+    expect(gate.settle(on: fifine.uid, connected: allUIDs), nil)
 }
 
-test("another mic coming and going changes nothing") {
+test("an unknown current mic changes nothing while the last one is there") {
     var gate = VolumeGate()
-    _ = gate.settle(on: builtIn.uid)
-    gate.observe(connected: [builtIn.uid])
-    expect(gate.settle(on: nil), nil)
+    _ = gate.settle(on: builtIn.uid, connected: allUIDs)
+    expect(gate.settle(on: nil, connected: allUIDs), nil)
 
-    expect(gate.settle(on: builtIn.uid), nil)
+    expect(gate.settle(on: builtIn.uid, connected: allUIDs), nil)
 }
 
 // MARK: - Persistence and strings

@@ -643,16 +643,15 @@ func settledDecision(_ state: State) -> Decision? {
 struct VolumeGate {
     private var active: String?
 
-    /// Call on every evaluation. A mic that went away counts as a new
-    /// activation when it is back.
-    mutating func observe(connected: [String]) {
+    /// Call only once things are quiet. Returns the mic whose volume is due.
+    ///
+    /// A mic counts as gone only if it is missing at such a moment: one that
+    /// blinks out while its headset changes codec was never reconnected.
+    mutating func settle(on uid: String?, connected: [String]) -> String? {
         if let active, !connected.contains(active) {
             self.active = nil
         }
-    }
 
-    /// Call once things are quiet. Returns the mic whose volume is due.
-    mutating func settle(on uid: String?) -> String? {
         guard let uid, uid != active else {
             return nil
         }
