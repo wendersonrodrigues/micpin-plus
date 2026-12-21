@@ -20,6 +20,8 @@ enum L10n {
     static var microphone: String { t("Microfone", "Microphone") }
     static var noInputDevices: String { t("Nenhuma entrada encontrada", "No input devices found") }
     static var useAsPreferred: String { t("Usar como preferido", "Use as preferred") }
+    static var useForHour: String { t("Usar por 1 hora", "Use for 1 hour") }
+    static var useUntilDisconnect: String { t("Usar até desconectar", "Use until disconnected") }
     static var neverUse: String { t("Nunca usar automaticamente", "Never use automatically") }
     static var quitOriginal: String { t("Encerrar o MicPin original", "Quit the original MicPin") }
     static var appEnabled: String { t("MicPin+ ativo", "MicPin+ on") }
@@ -64,7 +66,10 @@ enum L10n {
     // MARK: Settings
 
     static var settingsTitle: String { t("Ajustes do MicPin+", "MicPin+ Settings") }
-    static var languageLabel: String { t("Idioma:", "Language:") }
+    static var general: String { t("Geral", "General") }
+    static var quickSwitchSection: String { t("Troca rápida", "Quick switch") }
+    static var languageLabel: String { t("Idioma", "Language") }
+    static var showNotices: String { t("Mostrar avisos", "Show notices") }
     static var openAtLogin: String { t("Abrir ao iniciar sessão", "Open at login") }
     static var microphonesLabel: String { t("Microfones", "Microphones") }
     static var microphonesHint: String {
@@ -78,9 +83,40 @@ enum L10n {
         t("Não foi possível alterar o item de início", "Couldn’t change the login item")
     }
 
+    // MARK: Notices
+
+    static var standDownNotice: String {
+        t("Outro app está trocando o microfone. MicPin+ parou de insistir.",
+          "Another app keeps changing the microphone. MicPin+ stopped insisting.")
+    }
+
+    static var originalRunningNotice: String {
+        t("O MicPin original está em execução e disputa o microfone.",
+          "The original MicPin is running and competes for the microphone.")
+    }
+
+    static func notice(_ mic: String, _ reason: Reason) -> String {
+        "Mic: \(mic) – \(midSentence(reason))"
+    }
+
+    // Written out rather than lowercasing `reason`, which would also flatten
+    // the device names inside it.
+    private static func midSentence(_ reason: Reason) -> String {
+        switch reason {
+        case .paused: return t("MicPin+ pausado", "MicPin+ paused")
+        case .quickSwitch: return t("troca rápida", "quick switch")
+        case .temporary: return t("uso temporário", "temporary use")
+        case .untilDisconnect: return t("até desconectar", "until disconnected")
+        case .rule(let output): return t("regra do \(output)", "rule for \(output)")
+        case .reserve: return t("lista de reserva", "reserve list")
+        case .blockedFallback: return t("o anterior está bloqueado", "the previous one is blocked")
+        case .nothingAvailable: return t("escolhido pelo macOS", "chosen by macOS")
+        }
+    }
+
     // MARK: Shortcut
 
-    static var shortcutLabel: String { t("Troca rápida:", "Quick switch:") }
+    static var shortcutLabel: String { t("Atalho", "Shortcut") }
     static var noShortcut: String { t("Sem atalho", "No shortcut") }
     static var typeShortcut: String { t("Digite o atalho…", "Type the shortcut…") }
     static var clear: String { t("Limpar", "Clear") }

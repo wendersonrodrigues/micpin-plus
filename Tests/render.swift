@@ -25,6 +25,9 @@ struct Render {
 
                 let settings = SettingsController(SettingsActions(state: { headsetState() }))
                 save(settings.window.contentView!, to: directory.appendingPathComponent("settings-\(name).png"))
+                let taken = SettingsController(SettingsActions(state: { headsetState() }, isShortcutTaken: { true }))
+                save(taken.window.contentView!, to: directory.appendingPathComponent("settings-taken-\(name).png"))
+                notices(to: directory.appendingPathComponent("notice-\(name).png"))
             }
         }
     }
@@ -105,6 +108,43 @@ struct Render {
             view.image = statusImage(state)
             view.contentTintColor = .labelColor
             sheet.addSubview(view)
+        }
+
+        save(sheet, to: url)
+    }
+
+    static func notices(to url: URL) {
+        let long = "AirPods Pro de Uma Pessoa com um Nome Bem Comprido"
+        let texts = [
+            L10n.notice("MacBook", .rule(outputName: "Soundcore")),
+            L10n.notice(long, .rule(outputName: "soundcore Space Q45 de Outra Pessoa")),
+            L10n.noOtherMic,
+            L10n.standDownNotice,
+            L10n.originalRunningNotice,
+        ]
+        let views = texts.map(Notice.view)
+        let height = views.reduce(12) { $0 + $1.frame.height + 12 }
+        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: 380, height: height))
+        var y = height
+
+        for view in views {
+            y -= view.frame.height + 12
+            // The glass itself is composited by the window server and cannot
+            // be captured offscreen, so a plain shape stands in for it.
+            let slot = Backdrop(frame: NSRect(x: (380 - view.frame.width) / 2, y: y,
+                                              width: view.frame.width, height: view.frame.height))
+            slot.isSheet = true
+
+            if #available(macOS 26.0, *), let glass = view as? NSGlassEffectView, let content = glass.contentView {
+                glass.contentView = nil
+                content.translatesAutoresizingMaskIntoConstraints = true
+                content.frame = slot.bounds
+                slot.addSubview(content)
+            } else {
+                slot.addSubview(view)
+            }
+
+            sheet.addSubview(slot)
         }
 
         save(sheet, to: url)

@@ -16,13 +16,19 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     private let actions: SettingsActions
     private var table = NSTableView()
+    private var tableHeight: NSLayoutConstraint?
     private var state: State
     private var rows: [MicRow] = []
     private let recorder = NSButton()
-    private let warning = NSTextField(labelWithString: "")
+    private let warning = NSTextField(wrappingLabelWithString: "")
+    private var warningRow: NSView?
     private var keyMonitor: Any?
 
     private static let width: CGFloat = 480
+    private static let margin: CGFloat = 20
+    private static let cardWidth = width - 2 * margin
+    private static let rowHeight: CGFloat = 36
+    private static let visibleRows = 8
     private static let dragType = NSPasteboard.PasteboardType("io.github.wendersonrodrigues.micpinplus.row")
     private static let states: [MicListState] = [.reserve, .unlisted, .blocked]
 
@@ -47,6 +53,21 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         state = actions.state()
         rows = micRows(state.lists, mics: state.mics)
         table.reloadData()
+
+        let visible = min(max(rows.count, 1), Self.visibleRows)
+        tableHeight?.constant = CGFloat(visible) * Self.rowHeight
+        fit()
+    }
+
+    // The window is exactly as tall as its content, growing downwards.
+    private func fit() {
+        guard let content = window.contentView else {
+            return
+        }
+
+        let top = window.frame.maxY
+        window.setContentSize(content.fittingSize)
+        window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
     }
 
     // Labels are set once, so a new language means new views.
@@ -61,39 +82,131 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         language.action = #selector(languageChosen(_:))
         language.setAccessibilityLabel(L10n.languageLabel)
 
-        let login = NSButton(checkboxWithTitle: L10n.openAtLogin, target: self,
-                             action: #selector(loginToggled(_:)))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let login = toggle(L10n.openAtLogin, isOn: SMAppService.mainApp.status == .enabled,
+                           action: #selector(loginToggled(_:)))
+        let notices = toggle(L10n.showNotices, isOn: Prefs.showsNotices, action: #selector(noticesToggled(_:)))
 
-        let form = NSGridView(views: [
-            [NSTextField(labelWithString: L10n.languageLabel), language],
-            [NSGridCell.emptyContentView, login],
-            [NSTextField(labelWithString: L10n.shortcutLabel), shortcutControls()],
-            [NSGridCell.emptyContentView, warning],
+        let general = card([
+            row(L10n.languageLabel, language),
+            row(L10n.openAtLogin, login),
+            row(L10n.showNotices, notices),
         ])
-        form.column(at: 0).xPlacement = .trailing
-        form.rowAlignment = .firstBaseline
-        form.rowSpacing = 10
 
-        let heading = NSTextField(labelWithString: L10n.microphonesLabel)
-        heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        warning.textColor = .systemRed
+        let warningRow = padded(warning, vertical: 8)
+        self.warningRow = warningRow
+
+        let shortcut = card([row(L10n.shortcutLabel, shortcutControls()), warningRow], separated: false)
 
         let hint = NSTextField(wrappingLabelWithString: L10n.microphonesHint)
         hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         hint.textColor = .secondaryLabelColor
+        hint.preferredMaxLayoutWidth = Self.cardWidth - 24
+        hint.widthAnchor.constraint(equalToConstant: Self.cardWidth - 24).isActive = true
 
-        let stack = NSStackView(views: [form, heading, hint, micTable()])
+        let mics = card([micTable()])
+
+        let sections: [NSView] = [
+            sectionHeader(L10n.general), general,
+            sectionHeader(L10n.quickSwitchSection), shortcut,
+            sectionHeader(L10n.microphonesLabel), padded(hint, vertical: 0), mics,
+        ]
+        let stack = NSStackView(views: sections)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        stack.setCustomSpacing(20, after: form)
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        stack.spacing = 6
+        stack.setCustomSpacing(16, after: general)
+        stack.setCustomSpacing(16, after: shortcut)
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: Self.margin, bottom: Self.margin, right: Self.margin)
         stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
-        hint.widthAnchor.constraint(equalToConstant: Self.width - 40).isActive = true
 
         window.contentView = stack
-        window.setContentSize(stack.fittingSize)
         reload()
+    }
+
+    // MARK: Layout
+
+    private func sectionHeader(_ title: String) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+
+        return padded(label, vertical: 0)
+    }
+
+    private func padded(_ view: NSView, vertical: CGFloat) -> NSView {
+        let container = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            view.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -12),
+            view.topAnchor.constraint(equalTo: container.topAnchor, constant: vertical),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -vertical),
+        ])
+
+        return container
+    }
+
+    /// Label on the left, control on the right.
+    private func row(_ title: String, _ control: NSView) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        let container = NSView()
+
+        for view in [label, control] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(view)
+            view.centerYAnchor.constraint(equalTo: container.centerYAnchor).isActive = true
+        }
+
+        NSLayoutConstraint.activate([
+            container.heightAnchor.constraint(equalToConstant: Self.rowHeight),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            control.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+        ])
+
+        return container
+    }
+
+    private func card(_ views: [NSView], separated: Bool = true) -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = 0
+
+        for (index, view) in views.enumerated() {
+            if separated && index > 0 {
+                let line = Hairline()
+                stack.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalToConstant: Self.cardWidth - 24).isActive = true
+            }
+
+            stack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalToConstant: Self.cardWidth).isActive = true
+        }
+
+        let card = CardView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: card.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
+
+        return card
+    }
+
+    private func toggle(_ label: String, isOn: Bool, action: Selector) -> NSSwitch {
+        let toggle = NSSwitch()
+        toggle.controlSize = .small
+        toggle.state = isOn ? .on : .off
+        toggle.target = self
+        toggle.action = action
+        toggle.setAccessibilityLabel(label)
+
+        return toggle
     }
 
     // MARK: Shortcut
@@ -105,8 +218,6 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
         let clear = NSButton(title: L10n.clear, target: self, action: #selector(clearShortcut))
 
-        warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        warning.textColor = .systemRed
         showShortcut()
 
         if actions.isShortcutTaken(), let hotKey = Prefs.hotKey {
@@ -126,8 +237,11 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         recorder.setAccessibilityLabel("\(L10n.shortcutLabel) \(recorder.title)")
     }
 
+    // Takes no room unless there is something to say.
     private func warn(_ text: String?) {
-        warning.stringValue = text ?? " "
+        warning.stringValue = text ?? ""
+        warningRow?.isHidden = text == nil
+        fit()
     }
 
     @objc private func recordShortcut() {
@@ -196,17 +310,16 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
     private func micTable() -> NSView {
         table = NSTableView()
 
-        let name = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-        name.width = 258
-        let choice = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("choice"))
-        choice.width = 126
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("mic"))
+        column.width = Self.cardWidth
 
-        table.addTableColumn(name)
-        table.addTableColumn(choice)
+        table.addTableColumn(column)
         table.headerView = nil
-        table.rowHeight = 28
-        table.style = .inset
-        table.selectionHighlightStyle = .regular
+        table.style = .plain
+        table.rowHeight = Self.rowHeight
+        table.intercellSpacing = .zero
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
         table.dataSource = self
         table.delegate = self
         table.registerForDraggedTypes([Self.dragType])
@@ -215,9 +328,13 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.widthAnchor.constraint(equalToConstant: Self.width - 40).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+
+        let height = scroll.heightAnchor.constraint(equalToConstant: Self.rowHeight)
+        height.isActive = true
+        tableHeight = height
 
         return scroll
     }
@@ -231,38 +348,86 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let mic = rows[row]
         let cell = NSTableCellView()
-        let content: NSView
+        let tint: NSColor = mic.isConnected ? .labelColor : .secondaryLabelColor
 
-        if column?.identifier.rawValue == "name" {
-            // The position tells reserve entries apart from the rest.
-            let name = mic.isConnected ? mic.ref.name : L10n.notConnected(mic.ref.name)
-            let label = NSTextField(labelWithString: mic.state == .reserve ? "\(row + 1).  \(name)" : name)
-            label.lineBreakMode = .byTruncatingTail
-            label.textColor = mic.isConnected ? .labelColor : .secondaryLabelColor
-            label.toolTip = name
-            content = label
-        } else {
-            let popup = NSPopUpButton()
-            popup.addItems(withTitles: [L10n.inReserve, L10n.unlisted, L10n.neverUseShort])
-            popup.selectItem(at: Self.states.firstIndex(of: mic.state) ?? 1)
-            popup.controlSize = .small
-            popup.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            popup.tag = row
-            popup.target = self
-            popup.action = #selector(stateChosen(_:))
-            popup.setAccessibilityLabel(mic.ref.name)
-            content = popup
+        // Only reserve entries can be dragged; the others keep the alignment.
+        let handle = symbol(mic.state == .reserve ? "line.3.horizontal" : nil, tint: .tertiaryLabelColor)
+        let glyph = symbol(deviceSymbol(mic), tint: .secondaryLabelColor)
+
+        let name = mic.isConnected ? mic.ref.name : L10n.notConnected(mic.ref.name)
+        let label = NSTextField(labelWithString: name)
+        label.lineBreakMode = .byTruncatingTail
+        label.textColor = tint
+        label.toolTip = name
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let popup = NSPopUpButton()
+        popup.addItems(withTitles: [L10n.inReserve, L10n.unlisted, L10n.neverUseShort])
+        popup.selectItem(at: Self.states.firstIndex(of: mic.state) ?? 1)
+        popup.controlSize = .small
+        popup.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        popup.tag = row
+        popup.target = self
+        popup.action = #selector(stateChosen(_:))
+        popup.setAccessibilityLabel(mic.ref.name)
+
+        var views: [NSView] = [handle, glyph, label, popup]
+
+        if row > 0 {
+            views.append(Hairline())
         }
 
-        content.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(content)
+        for view in views {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(view)
+        }
+
+        for view in [handle, glyph, label, popup] {
+            view.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
+        }
+
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
-            content.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            handle.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 12),
+            handle.widthAnchor.constraint(equalToConstant: 16),
+            glyph.leadingAnchor.constraint(equalTo: handle.trailingAnchor, constant: 8),
+            glyph.widthAnchor.constraint(equalToConstant: 20),
+            label.leadingAnchor.constraint(equalTo: glyph.trailingAnchor, constant: 8),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: popup.leadingAnchor, constant: -8),
+            popup.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
+            popup.widthAnchor.constraint(equalToConstant: 120),
         ])
 
+        if let line = views.last as? Hairline {
+            NSLayoutConstraint.activate([
+                line.topAnchor.constraint(equalTo: cell.topAnchor),
+                line.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 12),
+                line.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
+            ])
+        }
+
         return cell
+    }
+
+    private func symbol(_ name: String?, tint: NSColor) -> NSImageView {
+        let view = NSImageView()
+        view.image = name.flatMap {
+            NSImage(systemSymbolName: $0, accessibilityDescription: nil)
+                ?? NSImage(systemSymbolName: "mic", accessibilityDescription: nil)
+        }
+        view.contentTintColor = tint
+
+        return view
+    }
+
+    private func deviceSymbol(_ row: MicRow) -> String {
+        switch state.mics.first(where: { $0.uid == row.ref.uid })?.transport {
+        case .builtIn: return "laptopcomputer"
+        case .bluetooth: return "wave.3.right"
+        case .usb: return "cable.connector"
+        case .continuity: return "iphone"
+        case .virtual: return "square.stack.3d.up"
+        case .other, nil: return "mic"
+        }
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
@@ -317,7 +482,11 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         DispatchQueue.main.async { [weak self] in self?.rebuild() }
     }
 
-    @objc private func loginToggled(_ sender: NSButton) {
+    @objc private func noticesToggled(_ sender: NSSwitch) {
+        Prefs.showsNotices = sender.state == .on
+    }
+
+    @objc private func loginToggled(_ sender: NSSwitch) {
         do {
             if sender.state == .on {
                 try SMAppService.mainApp.register()
@@ -334,5 +503,30 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
             alert.alertStyle = .warning
             alert.beginSheetModal(for: window)
         }
+    }
+}
+
+/// A grouped box in the manner of System Settings.
+private final class CardView: NSView {
+    private static let fill = NSColor(name: "MicPinPlusCard") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor.white.withAlphaComponent(0.05)
+            : NSColor.black.withAlphaComponent(0.035)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Self.fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+    }
+}
+
+private final class Hairline: NSView {
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 1)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        bounds.fill()
     }
 }

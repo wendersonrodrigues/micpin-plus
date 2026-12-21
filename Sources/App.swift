@@ -33,6 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var fight = FightGuard()
     private var rechecks: [DispatchWorkItem] = []
     private var settle: DispatchWorkItem?
+    private var expiry: DispatchSourceTimer?
+
+    private let notice = Notice()
+    private var gate = NoticeGate()
+    private var pendingNotice: DispatchWorkItem?
+    private var wasPaused: Bool?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -83,7 +89,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil
         )
 
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(applicationLaunched(_:)),
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: nil
+        )
+
         hardwareChanged()
+
+        if !BundleID.running(BundleID.original).isEmpty {
+            // The status item has no position to hang the notice from yet.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.announce(L10n.originalRunningNotice)
+            }
+        }
+    }
+
+    @objc private func applicationLaunched(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+
+        if app?.bundleIdentifier == BundleID.original {
+            announce(L10n.originalRunningNotice)
+        }
     }
 
     @objc private func handleWake() {
@@ -116,7 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var state = State.current(Audio.inputDevices())
 
         guard state.quickSwitch() != nil else {
-            NSLog("MicPinPlus: no other microphone to switch to")
+            // Answering a key press, so shown even with notices off.
+            notice.show(state.isPaused ? L10n.reason(.paused) : L10n.noOtherMic, below: statusItem.button)
             return
         }
 
@@ -167,20 +196,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let devices = Audio.inputDevices()
         var state = State.current(devices)
 
+        // Pausing and resuming are the user's own doing, not news.
+        if state.isPaused != wasPaused {
+            wasPaused = state.isPaused
+            gate.reset()
+        }
+
         switch grace.evaluate(state) {
         case .keep:
             break
         case .hold:
             // Possibly just a headset changing codec: change nothing yet.
             lookAgainSoon()
+            pendingNotice?.cancel()
             refreshIcon(state)
             return
         case .end:
+            let ended = state.override
             Prefs.override = nil
             state.override = nil
+
+            if let ended, let mic = state.returnMic(leaving: ended) {
+                select(mic, among: devices)
+                state.currentMicUID = mic.uid
+            }
         }
 
+        armExpiry()
         refreshIcon(state)
+        proposeNotice()
 
         let decision = decide(state)
 
@@ -194,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             break
         case .announceStandDown:
             NSLog("MicPinPlus: something keeps taking the input back; standing down until something changes")
+            announce(L10n.standDownNotice)
             return
         case .standDown:
             return
@@ -209,6 +254,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSLog("MicPinPlus: input was \"\(previousName)\", set \"\(target.name)\" (\(decision.reason.key))")
     }
 
+    /// A one-off selection, outside what evaluate() holds.
+    private func select(_ mic: Mic, among devices: [AudioDevice]) {
+        guard let device = devices.first(where: { $0.uid == mic.uid }),
+              Audio.setDefaultInput(device.id) else {
+            return
+        }
+
+        NSLog("MicPinPlus: returned to \"\(device.name)\" after a quick switch")
+    }
+
+    // Wall-clock, so that time asleep counts towards the hour.
+    private func armExpiry() {
+        expiry?.cancel()
+        expiry = nil
+
+        guard case .until(let end)? = Prefs.override?.kind else {
+            return
+        }
+
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + max(0, end.timeIntervalSinceNow))
+        timer.setEventHandler { [weak self] in self?.evaluate() }
+        timer.resume()
+        expiry = timer
+    }
+
+    // MARK: Notices
+
+    // Waits for things to be quiet and looks again, so a change that is undone
+    // or redone on the way is announced once or not at all.
+    private func proposeNotice() {
+        pendingNotice?.cancel()
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                  let decision = settledDecision(State.current(Audio.inputDevices())),
+                  self.gate.shouldAnnounce(decision),
+                  let mic = decision.mic else {
+                return
+            }
+
+            self.announce(L10n.notice(mic.name, decision.reason))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+        pendingNotice = work
+    }
+
+    private func announce(_ text: String) {
+        if Prefs.showsNotices {
+            notice.show(text, below: statusItem.button)
+        }
+    }
+
     private func lookAgainSoon() {
         settle?.cancel()
 
@@ -219,8 +317,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Every change the user makes goes through here.
     private func apply(_ state: State) {
+        let previous = Prefs.override
         Prefs.save(state)
         fight.reset()
+
+        if let previous, state.override == nil, let mic = state.returnMic(leaving: previous) {
+            select(mic, among: Audio.inputDevices())
+        }
+
         evaluate()
         settings?.reload()
     }
@@ -263,6 +367,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             choose: { [weak self] mic in
                 self?.change { $0.choose(mic) }
+            },
+            useForHour: { [weak self] mic in
+                self?.change { $0.useTemporarily(mic, .until(Date() + 3600)) }
+            },
+            useUntilDisconnect: { [weak self] mic in
+                self?.change { $0.useTemporarily(mic, .untilDisconnect) }
             },
             setListState: { [weak self] listState, mic in
                 self?.change { $0.setListState(listState, for: DeviceRef(mic)) }

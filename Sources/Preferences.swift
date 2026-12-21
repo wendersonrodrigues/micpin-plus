@@ -11,6 +11,7 @@ enum Prefs {
     private static let lastManualKey = "lastManual"
     private static let overrideKey = "override"
     private static let hotKeyKey = "hotKey"
+    private static let noticesKey = "notices"
 
     static var isPaused: Bool {
         get { UserDefaults.standard.bool(forKey: pausedKey) }
@@ -20,6 +21,11 @@ enum Prefs {
     static var language: Language {
         get { UserDefaults.standard.string(forKey: languageKey).flatMap(Language.init) ?? .ptBR }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: languageKey) }
+    }
+
+    static var showsNotices: Bool {
+        get { UserDefaults.standard.object(forKey: noticesKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: noticesKey) }
     }
 
     static var rules: [Rule] {

@@ -15,6 +15,8 @@ struct MenuActions {
     var quickSwitch: () -> Void = {}
     var returnToAutomatic: () -> Void = {}
     var choose: (Mic) -> Void = { _ in }
+    var useForHour: (Mic) -> Void = { _ in }
+    var useUntilDisconnect: (Mic) -> Void = { _ in }
     var setListState: (MicListState, Mic) -> Void = { _, _ in }
     var deleteRule: (Output) -> Void = { _ in }
     var quitOriginal: () -> Void = {}
@@ -156,6 +158,8 @@ private func deviceItem(_ device: AudioDevice, isActive: Bool, state: State, wid
     let headset = state.output.flatMap { $0.isInternalSpeaker ? nil : $0 }
     let use = headset.map { L10n.alwaysUseWith($0.name) } ?? L10n.useAsPreferred
     submenu.addItem(ClosureItem(use) { actions.choose(mic) })
+    submenu.addItem(ClosureItem(L10n.useForHour) { actions.useForHour(mic) })
+    submenu.addItem(ClosureItem(L10n.useUntilDisconnect) { actions.useUntilDisconnect(mic) })
     submenu.addItem(.separator())
 
     let isBlocked = state.isBlocked(mic)

@@ -77,6 +77,8 @@ struct Override: Codable, Equatable {
     var kind: Kind
     var mic: DeviceRef
     var outputUID: String?
+    /// For a quick switch made with no automatic mic: what was in use before.
+    var returnTo: DeviceRef?
 }
 
 struct State {
@@ -221,7 +223,7 @@ func quickSwitchTarget(_ state: State) -> QuickTarget? {
     let live = state.overrideMic
 
     if live != nil, state.override?.kind == .quick {
-        return .backTo(home)
+        return .backTo(home ?? state.override?.returnTo?.resolve(in: state.mics))
     }
 
     let other = alternativeMic(state, to: home ?? state.currentMic)
@@ -443,7 +445,10 @@ extension State {
 
         switch target {
         case .switchTo(let mic):
-            override = Override(kind: .quick, mic: DeviceRef(mic), outputUID: output?.uid)
+            // With nothing automatic to go back to, remember where we were.
+            let previous = automatic(self).mic == nil ? currentMic.map(DeviceRef.init) : nil
+            override = Override(kind: .quick, mic: DeviceRef(mic), outputUID: output?.uid,
+                                returnTo: previous)
             rememberManual(DeviceRef(mic))
         case .backTo:
             override = nil
@@ -457,9 +462,31 @@ extension State {
     mutating func setListState(_ listState: MicListState, for ref: DeviceRef) {
         lists.set(listState, for: ref, in: mics)
 
-        if listState == .blocked, override?.mic.matches(ref, in: mics) == true {
-            override = nil
+        // The latest explicit wish wins: nothing keeps pointing at the mic.
+        if listState == .blocked {
+            rules.removeAll { $0.mic.matches(ref, in: mics) }
+
+            if override?.mic.matches(ref, in: mics) == true {
+                override = nil
+            }
         }
+    }
+
+    /// A choice that ends by itself, at a date or with the device.
+    mutating func useTemporarily(_ mic: Mic, _ kind: Override.Kind) {
+        override = Override(kind: kind, mic: DeviceRef(mic), outputUID: output?.uid)
+        rememberManual(DeviceRef(mic))
+        isPaused = false
+    }
+
+    /// The mic to select once when a quick switch is over and nothing is
+    /// automatic. After that the input is left to macOS.
+    func returnMic(leaving override: Override) -> Mic? {
+        guard override.kind == .quick, !isPaused, automatic(self).mic == nil else {
+            return nil
+        }
+
+        return override.returnTo?.resolve(in: mics)
     }
 
     private mutating func rememberManual(_ ref: DeviceRef) {
@@ -593,15 +620,48 @@ struct FightGuard {
     }
 }
 
+// MARK: - Notices
+
+/// What there is to say once things are quiet: the decision, if the input
+/// really is what was decided. With nothing decided, whatever macOS picked.
+func settledDecision(_ state: State) -> Decision? {
+    let decision = decide(state)
+
+    if let mic = decision.mic {
+        return mic.uid == state.currentMicUID ? decision : nil
+    }
+
+    guard decision.reason == .nothingAvailable, let current = state.currentMic else {
+        return nil
+    }
+
+    return Decision(mic: current, reason: .nothingAvailable)
+}
+
 /// Lets a notice through only when the mic or the reason for it has changed.
 struct NoticeGate {
-    private var last: String?
+    private var last: (mic: String?, reason: String)?
 
     // The first decision only seeds the gate: launching is not a change.
     mutating func shouldAnnounce(_ decision: Decision) -> Bool {
-        let key = "\(decision.mic?.uid ?? "")|\(decision.reason.key)"
-        defer { last = key }
+        let previous = last
+        let next = (mic: decision.mic?.uid, reason: decision.reason.key)
+        last = next
 
-        return last != nil && last != key
+        guard let previous else {
+            return false
+        }
+
+        // Where the app chose nothing, only the mic itself is news.
+        if decision.reason == .nothingAvailable {
+            return previous.mic != next.mic
+        }
+
+        return previous != next
+    }
+
+    /// The next decision only seeds again.
+    mutating func reset() {
+        last = nil
     }
 }

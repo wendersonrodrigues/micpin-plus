@@ -461,6 +461,116 @@ test("announces only changes, seeding silently") {
     expect(gate.shouldAnnounce(onBuiltIn), true)
 }
 
+test("with nothing chosen only a different mic is announced") {
+    var gate = NoticeGate()
+    _ = gate.shouldAnnounce(Decision(mic: builtIn, reason: .reserve))
+
+    expect(gate.shouldAnnounce(Decision(mic: builtIn, reason: .nothingAvailable)), false)
+    expect(gate.shouldAnnounce(Decision(mic: airPods, reason: .nothingAvailable)), true)
+}
+
+test("after a reset the next decision is silent") {
+    var gate = NoticeGate()
+    _ = gate.shouldAnnounce(Decision(mic: builtIn, reason: .reserve))
+    gate.reset()
+
+    expect(gate.shouldAnnounce(Decision(mic: airPods, reason: .quickSwitch)), false)
+}
+
+test("a notice is proposed only once the input matches the decision") {
+    expect(settledDecision(state(current: airPods)), nil)
+    expect(settledDecision(state()), Decision(mic: builtIn, reason: .reserve))
+    expect(settledDecision(state { $0.isPaused = true }), nil)
+    expect(settledDecision(state(reserve: [], current: airPods)),
+           Decision(mic: airPods, reason: .nothingAvailable))
+    expect(settledDecision(state(reserve: [], current: nil)), nil)
+}
+
+// MARK: - Temporary use
+
+test("a temporary choice replaces any override, unpauses and is remembered") {
+    var s = state {
+        $0.isPaused = true
+        $0.override = untilDisconnect(airPods)
+    }
+    s.useTemporarily(fifine, .until(start + 3600))
+
+    expect(s.override, Override(kind: .until(start + 3600), mic: ref(fifine), outputUID: soundcoreOut.uid))
+    expect(s.isPaused, false)
+    expect(s.lastManual, [soundcoreOut.uid: ref(fifine)])
+    expect(s.rules, [])
+
+    s.useTemporarily(iPhone, .untilDisconnect)
+    expect(decide(s), Decision(mic: iPhone, reason: .untilDisconnect))
+}
+
+test("a timed choice is over when the Mac slept past it") {
+    var grace = OverrideGrace()
+    expect(grace.evaluate(state { $0.override = hour(airPods) }), .keep)
+    expect(grace.evaluate(state(at: 36_000) { $0.override = hour(airPods) }), .end)
+}
+
+test("a timed choice restored after a restart keeps its end date") {
+    let data = try! JSONEncoder().encode(hour(airPods))
+    let restored = try! JSONDecoder().decode(Override.self, from: data)
+
+    var early = OverrideGrace()
+    expect(early.evaluate(state(at: 1800) { $0.override = restored }), .keep)
+    expect(decide(state(at: 1800) { $0.override = restored }).mic, airPods)
+
+    var late = OverrideGrace()
+    expect(late.evaluate(state(at: 3601) { $0.override = restored }), .end)
+}
+
+// MARK: - Never use
+
+test("never use removes every rule pointing at the mic") {
+    var s = state {
+        $0.rules = [rule(soundcoreOut, fifine), rule(airPodsOut, fifine), rule(monitor, iPhone)]
+    }
+    s.setListState(.blocked, for: ref(fifine))
+
+    expect(s.rules, [rule(monitor, iPhone)])
+
+    // Picking it again by hand brings the rule back.
+    s.choose(fifine)
+    expect(s.rules, [rule(monitor, iPhone), rule(soundcoreOut, fifine)])
+    expect(decide(s).mic, fifine)
+}
+
+test("other list changes keep the rules") {
+    var s = state { $0.rules = [rule(soundcoreOut, fifine)] }
+    s.setListState(.reserve, for: ref(fifine))
+    s.setListState(.unlisted, for: ref(fifine))
+
+    expect(s.rules, [rule(soundcoreOut, fifine)])
+}
+
+// MARK: - Leaving a quick switch with nothing automatic
+
+test("with nothing automatic, going back returns to the previous mic once") {
+    var s = state(reserve: [], current: fifine)
+
+    expect(s.quickSwitch(), .switchTo(soundcore))
+    let switched = s.override!
+    expect(switched.returnTo, ref(fifine))
+
+    s.currentMicUID = soundcore.uid
+    expect(s.quickSwitch(), .backTo(fifine))
+    expect(s.returnMic(leaving: switched), fifine)
+
+    // Nothing holds it afterwards.
+    expect(decide(s), Decision(mic: nil, reason: .nothingAvailable))
+}
+
+test("with an automatic mic nothing is remembered to return to") {
+    var s = state()
+    s.quickSwitch()
+
+    expect(s.override?.returnTo, nil)
+    expect(s.returnMic(leaving: s.override!), nil)
+}
+
 test("a new end time for a temporary choice is not announced") {
     var gate = NoticeGate()
     _ = gate.shouldAnnounce(Decision(mic: airPods, reason: .temporary(until: start)))
@@ -629,6 +739,11 @@ test("rules and overrides survive encoding") {
     let decoded = data.flatMap { try? JSONDecoder().decode([Override].self, from: $0) }
 
     expect(decoded, values)
+}
+
+test("notices read as one sentence") {
+    expect(L10n.notice("MacBook", .rule(outputName: "Soundcore")), "Mic: MacBook – regra do Soundcore")
+    expect(L10n.notice("AirPods", .quickSwitch), "Mic: AirPods – troca rápida")
 }
 
 test("Portuguese is the default language and English the alternative") {
