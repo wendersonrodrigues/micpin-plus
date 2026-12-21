@@ -1,24 +1,50 @@
 #!/bin/bash
 set -euo pipefail
 
-# Regenerates MicPin.icns from icon.svg.
+# Regenerates MicPinPlus.icns and icon.png from icon.svg.
 #
-# The .icns is committed so a normal build needs no extra tooling; only run
-# this after editing icon.svg. Needs librsvg (brew install librsvg).
+# Both are committed so a normal build needs no extra step; only run this after
+# editing icon.svg. Needs nothing beyond macOS, which reads SVG natively.
 
 cd "$(dirname "$0")"
 
-if ! command -v rsvg-convert >/dev/null; then
-    echo "rsvg-convert not found — brew install librsvg" >&2
-    exit 1
-fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
-SET=MicPin.iconset
-rm -rf "$SET"
+SET="$work/MicPinPlus.iconset"
 mkdir "$SET"
 
+cat > "$work/render.swift" <<'SWIFT'
+import AppKit
+
+// render <svg> <pixels> <png>
+let arguments = CommandLine.arguments
+
+guard arguments.count == 4, let pixels = Int(arguments[2]),
+      let image = NSImage(contentsOfFile: arguments[1]),
+      let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+      let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+    exit(1)
+}
+
+NSGraphicsContext.current = context
+context.imageInterpolation = .high
+image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+context.flushGraphics()
+
+guard let png = bitmap.representation(using: .png, properties: [:]) else {
+    exit(1)
+}
+
+try png.write(to: URL(fileURLWithPath: arguments[3]))
+SWIFT
+
+xcrun swiftc -o "$work/render" "$work/render.swift"
+
 render() {
-    rsvg-convert -w "$1" -h "$1" icon.svg -o "$SET/$2.png"
+    "$work/render" icon.svg "$1" "$SET/$2.png"
 }
 
 render 16   icon_16x16
@@ -32,7 +58,7 @@ render 512  icon_256x256@2x
 render 512  icon_512x512
 render 1024 icon_512x512@2x
 
-iconutil -c icns "$SET" -o MicPin.icns
-rm -rf "$SET"
+iconutil -c icns "$SET" -o MicPinPlus.icns
+"$work/render" icon.svg 512 icon.png
 
-echo "wrote MicPin.icns ($(stat -f%z MicPin.icns) bytes)"
+echo "wrote MicPinPlus.icns ($(stat -f%z MicPinPlus.icns) bytes) and icon.png"

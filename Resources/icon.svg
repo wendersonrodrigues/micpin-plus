@@ -4,7 +4,7 @@
       <stop offset="0" stop-color="#6BB6FF"/>
       <stop offset="1" stop-color="#2352C4"/>
     </linearGradient>
-    <linearGradient id="pin" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="plus" gradientUnits="userSpaceOnUse" x1="674" y1="670" x2="818" y2="814">
       <stop offset="0" stop-color="#FFD75E"/>
       <stop offset="1" stop-color="#F0951A"/>
     </linearGradient>
@@ -20,9 +20,8 @@
   <rect x="440" y="250" width="144" height="304" rx="72" fill="#ffffff"/>
 
   <circle cx="746" cy="742" r="118" fill="#ffffff"/>
-  <g fill="url(#pin)" transform="rotate(38 746 742)">
-    <rect x="694" y="668" width="104" height="34" rx="17"/>
-    <rect x="729" y="694" width="34" height="52"/>
-    <path d="M732 742 h28 l-14 76 z"/>
+  <g fill="url(#plus)">
+    <rect x="674" y="719" width="144" height="46" rx="23"/>
+    <rect x="723" y="670" width="46" height="144" rx="23"/>
   </g>
 </svg>

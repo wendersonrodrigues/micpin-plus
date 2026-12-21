@@ -1,0 +1,239 @@
+import AppKit
+import CoreAudio
+
+// MARK: - CoreAudio helpers
+
+private let systemObject = AudioObjectID(kAudioObjectSystemObject)
+
+private func address(_ selector: AudioObjectPropertySelector,
+                     scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+}
+
+private func stringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+    var addr = address(selector)
+    var size = UInt32(MemoryLayout<CFString?>.size)
+    var value: CFString?
+
+    let status = withUnsafeMutablePointer(to: &value) {
+        AudioObjectGetPropertyData(object, &addr, 0, nil, &size, $0)
+    }
+
+    guard status == noErr, let value else {
+        return nil
+    }
+
+    return value as String
+}
+
+struct AudioDevice {
+    let id: AudioDeviceID
+    let uid: String
+    let name: String
+    let transport: UInt32
+    var modelUID = ""
+    var relatedUIDs: [String] = []
+
+    // What the decision code is allowed to know about an input.
+    var mic: Mic {
+        Mic(uid: uid, name: name, transport: Transport(coreAudio: transport),
+            modelUID: modelUID, relatedUIDs: relatedUIDs)
+    }
+
+    // Transport tells the user more than the name often does — "BlackHole 2ch"
+    // and "iPhone 12 mini Microphone" are far easier to tell apart by kind.
+    var symbolName: String {
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn:
+            return "laptopcomputer"
+        case kAudioDeviceTransportTypeUSB:
+            return "cable.connector"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            return "wave.3.right"
+        case kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate:
+            return "square.stack.3d.up"
+        case kAudioDeviceTransportTypeContinuityCaptureWired,
+             kAudioDeviceTransportTypeContinuityCaptureWireless:
+            return "iphone"
+        case kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI:
+            return "display"
+        case kAudioDeviceTransportTypeAirPlay:
+            return "airplayaudio"
+        case kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypePCI:
+            return "bolt.horizontal"
+        default:
+            return "mic"
+        }
+    }
+}
+
+extension Transport {
+    init(coreAudio value: UInt32) {
+        switch value {
+        case kAudioDeviceTransportTypeBuiltIn:
+            self = .builtIn
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            self = .bluetooth
+        case kAudioDeviceTransportTypeUSB:
+            self = .usb
+        case kAudioDeviceTransportTypeContinuityCaptureWired,
+             kAudioDeviceTransportTypeContinuityCaptureWireless:
+            self = .continuity
+        case kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate:
+            self = .virtual
+        default:
+            self = .other
+        }
+    }
+}
+
+enum Audio {
+    static var defaultInputID: AudioDeviceID {
+        var addr = address(kAudioHardwarePropertyDefaultInputDevice)
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &id)
+
+        return id
+    }
+
+    static func setDefaultInput(_ id: AudioDeviceID) -> Bool {
+        var addr = address(kAudioHardwarePropertyDefaultInputDevice)
+        var device = id
+        let status = AudioObjectSetPropertyData(systemObject, &addr, 0, nil,
+                                               UInt32(MemoryLayout<AudioDeviceID>.size), &device)
+
+        return status == noErr
+    }
+
+    static func inputDevices() -> [AudioDevice] {
+        var addr = address(kAudioHardwarePropertyDevices)
+        var size: UInt32 = 0
+
+        guard AudioObjectGetPropertyDataSize(systemObject, &addr, 0, nil, &size) == noErr, size > 0 else {
+            return []
+        }
+
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+
+        guard AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &ids) == noErr else {
+            return []
+        }
+
+        return ids.compactMap { id in
+            guard hasInputChannels(id) else {
+                return nil
+            }
+
+            guard let uid = stringProperty(id, kAudioDevicePropertyDeviceUID) else {
+                return nil
+            }
+
+            let name = stringProperty(id, kAudioObjectPropertyName) ?? uid
+
+            return AudioDevice(id: id, uid: uid, name: name, transport: transportType(id),
+                               modelUID: stringProperty(id, kAudioDevicePropertyModelUID) ?? "",
+                               relatedUIDs: relatedUIDs(id))
+        }
+    }
+
+    // Read only: the output tells which headset is in use, and is never set.
+    static func defaultOutput() -> Output? {
+        var addr = address(kAudioHardwarePropertyDefaultOutputDevice)
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+
+        guard AudioObjectGetPropertyData(systemObject, &addr, 0, nil, &size, &id) == noErr,
+              let uid = stringProperty(id, kAudioDevicePropertyDeviceUID) else {
+            return nil
+        }
+
+        let transport = transportType(id)
+
+        // The built-in output is either the speakers or whatever is in the
+        // headphone jack, and only the data source tells them apart.
+        let isInternalSpeaker = transport == kAudioDeviceTransportTypeBuiltIn
+            && outputDataSource(id) != headphonesDataSource
+
+        return Output(uid: uid,
+                      name: stringProperty(id, kAudioObjectPropertyName) ?? uid,
+                      transport: Transport(coreAudio: transport),
+                      modelUID: stringProperty(id, kAudioDevicePropertyModelUID) ?? "",
+                      relatedUIDs: relatedUIDs(id),
+                      isInternalSpeaker: isInternalSpeaker)
+    }
+
+    // 'hdpn'
+    private static let headphonesDataSource: UInt32 = 0x6864_706E
+
+    private static func outputDataSource(_ id: AudioDeviceID) -> UInt32? {
+        var addr = address(kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr else {
+            return nil
+        }
+
+        return value
+    }
+
+    // CoreAudio answers with object IDs, which do not survive a reconnect.
+    private static func relatedUIDs(_ id: AudioDeviceID) -> [String] {
+        var addr = address(kAudioDevicePropertyRelatedDevices)
+        var size: UInt32 = 0
+
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else {
+            return []
+        }
+
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &ids) == noErr else {
+            return []
+        }
+
+        return ids.compactMap { stringProperty($0, kAudioDevicePropertyDeviceUID) }
+    }
+
+    private static func transportType(_ id: AudioDeviceID) -> UInt32 {
+        var addr = address(kAudioDevicePropertyTransportType)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr else {
+            return 0
+        }
+
+        return value
+    }
+
+    private static func hasInputChannels(_ id: AudioDeviceID) -> Bool {
+        var addr = address(kAudioDevicePropertyStreamConfiguration, scope: kAudioObjectPropertyScopeInput)
+        var size: UInt32 = 0
+
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else {
+            return false
+        }
+
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: Int(size),
+                                                     alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { buffer.deallocate() }
+
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, buffer) == noErr else {
+            return false
+        }
+
+        let list = UnsafeMutableAudioBufferListPointer(buffer.assumingMemoryBound(to: AudioBufferList.self))
+
+        return list.contains { $0.mNumberChannels > 0 }
+    }
+
+    static func addSystemListener(_ selector: AudioObjectPropertySelector,
+                                  handler: @escaping () -> Void) {
+        var addr = address(selector)
+        AudioObjectAddPropertyListenerBlock(systemObject, &addr, DispatchQueue.main) { _, _ in
+            handler()
+        }
+    }
+}

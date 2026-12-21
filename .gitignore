@@ -1,5 +1,5 @@
 .DS_Store
 *.dSYM/
 build/
-MicPin.app/
-dist/
+*.app/
+*.iconset/

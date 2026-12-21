@@ -1,0 +1,489 @@
+import Foundation
+
+// A tiny runner: the Command Line Tools ship without XCTest.
+
+var total = 0
+var failures: [String] = []
+var currentTest = ""
+
+func test(_ name: String, _ body: () -> Void) {
+    currentTest = name
+    total += 1
+    body()
+}
+
+func expect<T: Equatable>(_ actual: T, _ expected: T, line: UInt = #line) {
+    if actual != expected {
+        failures.append("""
+        \(currentTest) (Tests/main.swift:\(line))
+            expected: \(expected)
+            actual:   \(actual)
+        """)
+    }
+}
+
+// MARK: - Fixtures
+
+let builtIn = Mic(uid: "BuiltInMicrophoneDevice", name: "MacBook", transport: .builtIn,
+                  relatedUIDs: ["BuiltInMicrophoneDevice", "BuiltInSpeakerDevice"])
+let airPods = Mic(uid: "AA-11-22-33-44-55:input", name: "AirPods Pro", transport: .bluetooth,
+                  modelUID: "2027 4c", relatedUIDs: ["AA-11-22-33-44-55:input"])
+let soundcore = Mic(uid: "BB-11-22-33-44-55:input", name: "Soundcore", transport: .bluetooth,
+                    modelUID: "0 0", relatedUIDs: ["BB-11-22-33-44-55:input"])
+let fifineUID = "AppleUSBAudioEngine:fifine Microphone:fifine Microphone:REV1.0:"
+let fifine = Mic(uid: fifineUID + "2", name: "fifine Microphone", transport: .usb,
+                 relatedUIDs: [fifineUID + "2", fifineUID + "1"])
+let iPhone = Mic(uid: "iPhone-Continuity-Mic", name: "iPhone", transport: .continuity)
+
+let airPodsOut = Output(uid: "AA-11-22-33-44-55:output", name: "AirPods Pro", transport: .bluetooth,
+                        modelUID: "2027 4c", relatedUIDs: ["AA-11-22-33-44-55:output"])
+let soundcoreOut = Output(uid: "BB-11-22-33-44-55:output", name: "Soundcore", transport: .bluetooth,
+                          modelUID: "0 0", relatedUIDs: ["BB-11-22-33-44-55:output"])
+let fifineOut = Output(uid: fifineUID + "1", name: "fifine Microphone", transport: .usb,
+                       relatedUIDs: [fifineUID + "2", fifineUID + "1"])
+let speakers = Output(uid: "BuiltInSpeakerDevice", name: "Alto-falantes", transport: .builtIn,
+                      relatedUIDs: ["BuiltInMicrophoneDevice", "BuiltInSpeakerDevice"],
+                      isInternalSpeaker: true)
+let monitor = Output(uid: "LG-HDMI", name: "LG", transport: .other, relatedUIDs: ["LG-HDMI"])
+
+let everyMic = [builtIn, airPods, soundcore, fifine, iPhone]
+let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+func ref(_ mic: Mic) -> DeviceRef { DeviceRef(uid: mic.uid, name: mic.name) }
+func ref(_ output: Output) -> DeviceRef { DeviceRef(uid: output.uid, name: output.name) }
+func rule(_ output: Output, _ mic: Mic) -> Rule { Rule(output: ref(output), mic: ref(mic)) }
+
+func state(mics: [Mic] = everyMic, output: Output? = soundcoreOut, reserve: [Mic] = [builtIn],
+           current: Mic? = builtIn, at seconds: TimeInterval = 0,
+           _ change: (inout State) -> Void = { _ in }) -> State {
+    var state = State(mics: mics, output: output, reserve: reserve.map(ref),
+                      currentMicUID: current?.uid, now: start + seconds)
+    change(&state)
+
+    return state
+}
+
+func quick(_ mic: Mic, on output: Output) -> Override {
+    Override(kind: .quick, mic: ref(mic), outputUID: output.uid)
+}
+
+func hour(_ mic: Mic) -> Override {
+    Override(kind: .until(start + 3600), mic: ref(mic), outputUID: nil)
+}
+
+func untilDisconnect(_ mic: Mic) -> Override {
+    Override(kind: .untilDisconnect, mic: ref(mic), outputUID: nil)
+}
+
+// MARK: - decide
+
+test("paused does nothing, whatever else is set") {
+    let paused = state {
+        $0.isPaused = true
+        $0.override = untilDisconnect(airPods)
+        $0.rules = [rule(soundcoreOut, fifine)]
+    }
+
+    expect(decide(paused), Decision(mic: nil, reason: .paused))
+}
+
+test("override beats rule, rule beats reserve") {
+    var s = state {
+        $0.rules = [rule(soundcoreOut, fifine)]
+        $0.override = untilDisconnect(airPods)
+    }
+    expect(decide(s), Decision(mic: airPods, reason: .untilDisconnect))
+
+    s.override = nil
+    expect(decide(s), Decision(mic: fifine, reason: .rule(outputName: "Soundcore")))
+
+    s.rules = []
+    expect(decide(s), Decision(mic: builtIn, reason: .reserve))
+}
+
+test("each override kind gives its own reason") {
+    expect(decide(state { $0.override = quick(soundcore, on: soundcoreOut) }),
+           Decision(mic: soundcore, reason: .quickSwitch))
+    expect(decide(state { $0.override = hour(soundcore) }),
+           Decision(mic: soundcore, reason: .temporary(until: start + 3600)))
+}
+
+test("override with a disconnected mic is not applied") {
+    let s = state(mics: [builtIn]) { $0.override = untilDisconnect(airPods) }
+
+    expect(decide(s), Decision(mic: builtIn, reason: .reserve))
+}
+
+test("a quick override applies only to its own output") {
+    let s = state(output: airPodsOut) { $0.override = quick(soundcore, on: soundcoreOut) }
+
+    expect(decide(s), Decision(mic: builtIn, reason: .reserve))
+}
+
+test("a timed override expires exactly at its date") {
+    expect(decide(state(at: 3599.999) { $0.override = hour(airPods) }).mic, airPods)
+    expect(decide(state(at: 3600) { $0.override = hour(airPods) }).mic, builtIn)
+}
+
+test("a suspended timed override resumes when the mic returns") {
+    expect(decide(state(mics: [builtIn], at: 60) { $0.override = hour(airPods) }).mic, builtIn)
+    expect(decide(state(at: 120) { $0.override = hour(airPods) }).mic, airPods)
+}
+
+test("the spec's example table") {
+    let rules = [rule(soundcoreOut, builtIn), rule(airPodsOut, fifine)]
+    func target(_ output: Output?, _ mics: [Mic] = everyMic) -> Mic? {
+        decide(state(mics: mics, output: output, reserve: [iPhone, builtIn]) { $0.rules = rules }).mic
+    }
+
+    expect(target(soundcoreOut), builtIn)
+    expect(target(airPodsOut), fifine)
+    expect(target(airPodsOut, [builtIn, airPods, iPhone]), iPhone)
+    expect(target(speakers), iPhone)
+    expect(target(monitor, [builtIn]), builtIn)
+    expect(target(nil, []), nil)
+}
+
+test("rules are ignored for the internal speakers and for no output") {
+    let rules = [rule(speakers, airPods)]
+
+    expect(decide(state(output: speakers) { $0.rules = rules }).reason, .reserve)
+    expect(decide(state(output: nil) { $0.rules = rules }).reason, .reserve)
+}
+
+test("a rule with a disconnected mic falls through to the reserve") {
+    let s = state(mics: [builtIn]) { $0.rules = [rule(soundcoreOut, fifine)] }
+
+    expect(decide(s), Decision(mic: builtIn, reason: .reserve))
+}
+
+test("a rule may name a blocked mic") {
+    let s = state {
+        $0.rules = [rule(soundcoreOut, soundcore)]
+        $0.blocked = [ref(soundcore)]
+    }
+
+    expect(decide(s).mic, soundcore)
+}
+
+test("the reserve skips disconnected and blocked mics, in order") {
+    let s = state(mics: [builtIn, iPhone, fifine], reserve: [airPods, fifine, iPhone]) {
+        $0.blocked = [ref(fifine)]
+    }
+
+    expect(decide(s), Decision(mic: iPhone, reason: .reserve))
+}
+
+test("a blocked current input falls back to the built-in mic") {
+    let s = state(reserve: [], current: soundcore) { $0.blocked = [ref(soundcore)] }
+
+    expect(decide(s), Decision(mic: builtIn, reason: .blockedFallback))
+}
+
+test("nothing is forced when the built-in mic is blocked too") {
+    let s = state(reserve: [], current: soundcore) { $0.blocked = [ref(soundcore), ref(builtIn)] }
+
+    expect(decide(s), Decision(mic: nil, reason: .nothingAvailable))
+}
+
+test("an empty reserve leaves an allowed input alone") {
+    expect(decide(state(reserve: [], current: airPods)), Decision(mic: nil, reason: .nothingAvailable))
+}
+
+test("devices are matched by name when the UID changed") {
+    let moved = Mic(uid: "other-port", name: fifine.name, transport: .usb)
+    let newOut = Output(uid: "new:output", name: "Soundcore", transport: .bluetooth)
+    let s = state(mics: [builtIn, moved], output: newOut) { $0.rules = [rule(soundcoreOut, fifine)] }
+
+    expect(decide(s).mic, moved)
+}
+
+test("a UID match wins over an earlier namesake") {
+    let namesake = Mic(uid: "CC:input", name: "Soundcore", transport: .bluetooth)
+
+    expect(ref(soundcore).resolve(in: [namesake, soundcore]), soundcore)
+}
+
+test("automatic ignores the override and the pause") {
+    let s = state {
+        $0.isPaused = true
+        $0.override = untilDisconnect(airPods)
+    }
+
+    expect(automatic(s), Decision(mic: builtIn, reason: .reserve))
+}
+
+// MARK: - quickSwitchTarget
+
+test("quick switch is unavailable while paused") {
+    expect(quickSwitchTarget(state { $0.isPaused = true }), nil)
+}
+
+test("quick switch goes to the headset's own mic") {
+    expect(quickSwitchTarget(state()), .switchTo(soundcore))
+}
+
+test("quick switch prefers the last manual choice for this output") {
+    let s = state {
+        $0.lastManual = [soundcoreOut.uid: ref(fifine), airPodsOut.uid: ref(iPhone)]
+    }
+
+    expect(quickSwitchTarget(s), .switchTo(fifine))
+}
+
+test("own mic comes before the reserve when the last manual choice is the automatic one") {
+    let s = state(reserve: [builtIn, fifine]) {
+        $0.rules = [rule(soundcoreOut, builtIn)]
+        $0.lastManual = [soundcoreOut.uid: ref(builtIn)]
+    }
+
+    expect(quickSwitchTarget(s), .switchTo(soundcore))
+}
+
+test("quick switch may use a blocked own mic") {
+    expect(quickSwitchTarget(state { $0.blocked = [ref(soundcore)] }), .switchTo(soundcore))
+}
+
+test("quick switch uses the first other allowed reserve mic") {
+    let s = state(output: speakers, reserve: [builtIn, fifine, iPhone]) { $0.blocked = [ref(fifine)] }
+
+    expect(quickSwitchTarget(s), .switchTo(iPhone))
+}
+
+test("quick switch has no target with a single mic") {
+    expect(quickSwitchTarget(state(mics: [builtIn], output: speakers)), nil)
+}
+
+test("a live quick override switches back to the automatic mic") {
+    let s = state(current: soundcore) { $0.override = quick(soundcore, on: soundcoreOut) }
+
+    expect(quickSwitchTarget(s), .backTo(builtIn))
+}
+
+test("a temporary override on the alternative switches back") {
+    expect(quickSwitchTarget(state { $0.override = hour(soundcore) }), .backTo(builtIn))
+}
+
+test("a temporary override on a third mic switches to the alternative") {
+    expect(quickSwitchTarget(state { $0.override = hour(fifine) }), .switchTo(soundcore))
+}
+
+test("a temporary override with no alternative switches back") {
+    let s = state(mics: [builtIn, fifine], output: speakers) { $0.override = untilDisconnect(fifine) }
+
+    expect(quickSwitchTarget(s), .backTo(builtIn))
+}
+
+test("with no automatic mic the current one is the reference") {
+    let s = state(output: soundcoreOut, reserve: [], current: soundcore) {
+        $0.lastManual = [soundcoreOut.uid: ref(fifine)]
+    }
+
+    expect(quickSwitchTarget(s), .switchTo(fifine))
+    expect(quickSwitchTarget(state(mics: [soundcore], reserve: [], current: soundcore)), nil)
+}
+
+// MARK: - pairedMic
+
+test("pairs by identical UID") {
+    let headset = Mic(uid: "same", name: "A", transport: .usb)
+
+    expect(pairedMic(for: Output(uid: "same", name: "B", transport: .usb), in: [builtIn, headset]), headset)
+}
+
+test("pairs by related devices") {
+    expect(pairedMic(for: fifineOut, in: everyMic), fifine)
+    expect(pairedMic(for: speakers, in: everyMic), builtIn)
+}
+
+test("pairs Bluetooth halves by UID stem") {
+    expect(pairedMic(for: airPodsOut, in: everyMic), airPods)
+    expect(pairedMic(for: soundcoreOut, in: everyMic), soundcore)
+}
+
+test("pairs a unique namesake with the same transport") {
+    let mic = Mic(uid: "in-7", name: "Headset", transport: .usb)
+    let output = Output(uid: "out-7", name: "Headset", transport: .usb)
+
+    expect(pairedMic(for: output, in: [builtIn, mic]), mic)
+}
+
+test("ambiguous namesakes are not paired") {
+    let mics = [Mic(uid: "in-1", name: "Headset", transport: .usb),
+                Mic(uid: "in-2", name: "Headset", transport: .usb)]
+
+    expect(pairedMic(for: Output(uid: "out", name: "Headset", transport: .usb), in: mics), nil)
+}
+
+test("same-named Bluetooth headsets are not cross-paired") {
+    let first = Mic(uid: "11:input", name: "Buds", transport: .bluetooth)
+    let second = Mic(uid: "22:input", name: "Buds", transport: .bluetooth)
+    let secondOut = Output(uid: "22:output", name: "Buds", transport: .bluetooth)
+
+    expect(pairedMic(for: secondOut, in: [first, second]), second)
+    expect(pairedMic(for: secondOut, in: [first]), nil)
+}
+
+test("UIDs without a separator have no stem") {
+    let mic = Mic(uid: "abc", name: "One", transport: .bluetooth)
+
+    expect(pairedMic(for: Output(uid: "abd", name: "Two", transport: .bluetooth), in: [mic]), nil)
+}
+
+test("outputs without a mic pair with nothing") {
+    expect(pairedMic(for: monitor, in: everyMic), nil)
+}
+
+// MARK: - OverrideGrace
+
+// What the controller does: discard the override on .end.
+func run(_ steps: [State], override: Override) -> [OverrideGrace.Verdict] {
+    var grace = OverrideGrace()
+    var active: Override? = override
+
+    return steps.map { step in
+        var s = step
+        s.override = active
+        let verdict = grace.evaluate(s)
+
+        if verdict == .end {
+            active = nil
+        }
+
+        return verdict
+    }
+}
+
+test("no override is kept as is") {
+    var grace = OverrideGrace()
+
+    expect(grace.evaluate(state()), .keep)
+}
+
+test("a timed override ends at its date and survives a disconnect") {
+    expect(run([state(mics: [builtIn], at: 10), state(mics: [builtIn], at: 100), state(at: 3599), state(at: 3600)],
+               override: hour(airPods)),
+           [.keep, .keep, .keep, .end])
+}
+
+test("a quick override ends when the output stays changed") {
+    expect(run([state(output: airPodsOut), state(output: airPodsOut, at: 0.4), state(output: airPodsOut, at: 1.0)],
+               override: quick(soundcore, on: soundcoreOut)),
+           [.hold, .hold, .end])
+}
+
+test("a quick override ends when its mic stays disconnected") {
+    expect(run([state(mics: [builtIn]), state(mics: [builtIn], at: 1.0)],
+               override: quick(soundcore, on: soundcoreOut)),
+           [.hold, .end])
+}
+
+test("until-disconnect ends when the mic stays gone, not on an output change") {
+    expect(run([state(output: airPodsOut), state(mics: [builtIn], at: 1), state(mics: [builtIn], at: 2)],
+               override: untilDisconnect(soundcore)),
+           [.keep, .hold, .end])
+}
+
+test("a 0.3 s flicker does not end an override, and restarts the clock") {
+    expect(run([state(mics: [builtIn]), state(at: 0.3), state(mics: [builtIn], at: 1.0), state(at: 1.3)],
+               override: quick(soundcore, on: soundcoreOut)),
+           [.hold, .keep, .hold, .keep])
+}
+
+test("an ended override never revives") {
+    var grace = OverrideGrace()
+    var s = state(mics: [builtIn]) { $0.override = quick(soundcore, on: soundcoreOut) }
+    expect(grace.evaluate(s), .hold)
+
+    s.now = start + 1
+    expect(grace.evaluate(s), .end)
+
+    s = state(at: 2)
+    expect(grace.evaluate(s), .keep)
+    expect(decide(s), Decision(mic: builtIn, reason: .reserve))
+}
+
+test("a replacement override gets a fresh grace period") {
+    var grace = OverrideGrace()
+    expect(grace.evaluate(state(mics: [builtIn]) { $0.override = untilDisconnect(soundcore) }), .hold)
+    expect(grace.evaluate(state(mics: [builtIn], at: 5) { $0.override = untilDisconnect(airPods) }), .hold)
+}
+
+// MARK: - FightGuard
+
+test("stands down after five restores in five seconds, announcing once") {
+    var fight = FightGuard()
+    let verdicts = (0..<7).map { fight.attempt(at: start + Double($0) * 0.5) }
+
+    expect(verdicts, [.restore, .restore, .restore, .restore, .restore, .announceStandDown, .standDown])
+    expect(fight.isStandingDown, true)
+    expect(fight.attempt(at: start + 60), .standDown)
+}
+
+test("spread out restores never stand down") {
+    var fight = FightGuard()
+    let verdicts = (0..<20).map { fight.attempt(at: start + Double($0) * 1.25) }
+
+    expect(verdicts.allSatisfy { $0 == .restore }, true)
+}
+
+test("reset starts over") {
+    var fight = FightGuard()
+    for _ in 0..<6 { _ = fight.attempt(at: start) }
+    fight.reset()
+
+    expect(fight.isStandingDown, false)
+    expect(fight.attempt(at: start), .restore)
+}
+
+// MARK: - NoticeGate
+
+test("announces only changes, seeding silently") {
+    var gate = NoticeGate()
+    let onBuiltIn = Decision(mic: builtIn, reason: .reserve)
+
+    expect(gate.shouldAnnounce(onBuiltIn), false)
+    expect(gate.shouldAnnounce(onBuiltIn), false)
+    expect(gate.shouldAnnounce(Decision(mic: builtIn, reason: .rule(outputName: "Soundcore"))), true)
+    expect(gate.shouldAnnounce(Decision(mic: soundcore, reason: .quickSwitch)), true)
+    expect(gate.shouldAnnounce(Decision(mic: soundcore, reason: .quickSwitch)), false)
+    expect(gate.shouldAnnounce(onBuiltIn), true)
+}
+
+test("a new end time for a temporary choice is not announced") {
+    var gate = NoticeGate()
+    _ = gate.shouldAnnounce(Decision(mic: airPods, reason: .temporary(until: start)))
+
+    expect(gate.shouldAnnounce(Decision(mic: airPods, reason: .temporary(until: start + 60))), false)
+}
+
+// MARK: - Persistence and strings
+
+test("rules and overrides survive encoding") {
+    let values = [hour(airPods), quick(soundcore, on: soundcoreOut), untilDisconnect(fifine)]
+    let data = try? JSONEncoder().encode(values)
+    let decoded = data.flatMap { try? JSONDecoder().decode([Override].self, from: $0) }
+
+    expect(decoded, values)
+}
+
+test("Portuguese is the default language and English the alternative") {
+    expect(L10n.holding("MacBook"), "Mantendo MacBook")
+    L10n.language = .en
+    expect(L10n.holding("MacBook"), "Holding MacBook")
+    L10n.language = .ptBR
+}
+
+// MARK: - Result
+
+if failures.isEmpty {
+    print("\(total) tests passed")
+    exit(0)
+}
+
+for failure in failures {
+    print("FAIL \(failure)")
+}
+
+print("\(failures.count) failed expectation(s) in \(total) tests")
+exit(1)

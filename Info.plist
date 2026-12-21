@@ -3,25 +3,25 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>MicPin</string>
+    <string>MicPin+</string>
 
     <key>CFBundleDisplayName</key>
-    <string>MicPin</string>
+    <string>MicPin+</string>
 
     <key>CFBundleExecutable</key>
-    <string>MicPin</string>
+    <string>MicPinPlus</string>
 
     <key>CFBundleIconFile</key>
-    <string>MicPin</string>
+    <string>MicPinPlus</string>
 
     <key>CFBundleIdentifier</key>
-    <string>com.chitranu.micpin</string>
+    <string>io.github.wendersonrodrigues.micpinplus</string>
 
     <key>CFBundlePackageType</key>
     <string>APPL</string>
 
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>1.0.0</string>
 
     <key>CFBundleVersion</key>
     <string>1</string>
@@ -33,6 +33,6 @@
     <true/>
 
     <key>NSHumanReadableCopyright</key>
-    <string>© 2026 Chitranu Technologies Private Limited</string>
+    <string>© 2026 Swapnil Bhavsar (original MicPin) and the MicPin+ contributors</string>
 </dict>
 </plist>
