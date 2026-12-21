@@ -32,17 +32,19 @@ final class Notice {
     /// A newer notice replaces the text and starts the time over.
     func show(_ text: String, below button: NSStatusBarButton?) {
         let view = Self.view(text)
+        // Read first: becoming the content view resizes it to the old panel.
+        let size = view.frame.size
         let anchor = button?.window
         let screen = anchor?.screen ?? NSScreen.main
 
         panel.contentView = view
-        panel.setContentSize(view.frame.size)
+        panel.setContentSize(size)
 
         if let visible = screen?.visibleFrame {
             let centre = anchor.map(\.frame.midX) ?? visible.maxX
-            let x = min(max(centre - view.frame.width / 2, visible.minX + Self.margin),
-                        visible.maxX - view.frame.width - Self.margin)
-            panel.setFrameOrigin(NSPoint(x: x, y: visible.maxY - view.frame.height - Self.margin))
+            let x = min(max(centre - size.width / 2, visible.minX + Self.margin),
+                        visible.maxX - size.width - Self.margin)
+            panel.setFrameOrigin(NSPoint(x: x, y: visible.maxY - size.height - Self.margin))
         }
 
         let isAnimated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
