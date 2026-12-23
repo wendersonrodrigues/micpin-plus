@@ -77,6 +77,7 @@ lipo -archs "$CONTENTS/MacOS/$EXECUTABLE"
 
 cp Info.plist "$CONTENTS/Info.plist"
 cp Resources/MicPinPlus.icns "$CONTENTS/Resources/MicPinPlus.icns"
+cp LICENSE "$CONTENTS/Resources/LICENSE"
 
 echo "Signing ad-hoc…"
 codesign --force --sign - "$NEW"

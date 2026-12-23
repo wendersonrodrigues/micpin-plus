@@ -139,7 +139,7 @@ Com um fone Bluetooth, as mesmas barras aparecem ao lado do ícone na barra de m
 Às vezes o fone fica **preso** no modo de ligação sem nenhum app usando o microfone dele, por exemplo depois de o iPhone e o Mac disputarem os AirPods. Trocar o microfone não resolve: é preciso derrubar a conexão Bluetooth. Quando isso dura mais de 5 segundos, o MicPin+ avisa, e a linha da qualidade no menu vira um botão:
 
 - por padrão, ela abre os Ajustes de Bluetooth;
-- com "Reconectar o fone com um clique" ligado, o próprio app desconecta e reconecta o fone e depois confere a taxa, para dizer se resolveu.
+- com "Reconectar o fone com um clique" ligado (**experimental**), o próprio app desconecta e reconecta o fone e depois confere a taxa, para dizer se resolveu.
 
 Se continuar reduzido, guarde o fone no estojo por uns 10 segundos. Para o iPhone parar de puxar os AirPods, escolha no iPhone, nos ajustes dos AirPods, Conectar a Este iPhone → Quando Conectado pela Última Vez a Este iPhone.
 
