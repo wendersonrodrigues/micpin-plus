@@ -16,7 +16,23 @@ O MicPin+ deixa você ouvir no fone e falar por outro microfone (o do Mac, um US
 
 ## Instalar
 
-Precisa de macOS 13 ou mais novo para rodar. Para compilar, precisa das ferramentas de linha de comando da Apple com o SDK do macOS 26 ou mais novo (`xcode-select --install`). Não precisa do Xcode nem de nenhuma dependência.
+Precisa de macOS 13 ou mais novo, em Mac com Apple Silicon ou Intel.
+
+### Pelo instalável
+
+1. Baixe o `MicPinPlus-<versão>.dmg` da [página de versões](https://github.com/wendersonrodrigues/micpin-plus/releases/latest).
+2. Abra o arquivo e arraste o MicPin+ para a pasta Aplicativos.
+3. Abra o app. Na primeira vez o macOS bloqueia, porque o app **não é notarizado pela Apple**. Para liberar, vá em Ajustes do Sistema → Privacidade e Segurança e clique em "Abrir Mesmo Assim". No macOS 13 e 14, também dá para clicar no app com o botão direito e escolher Abrir.
+
+Libere só se confiar neste repositório. Se preferir não depender do arquivo pronto, compile você mesmo. O `.sha256` ao lado do instalável permite conferir o download:
+
+```sh
+shasum -a 256 -c MicPinPlus-*.dmg.sha256
+```
+
+### Compilando
+
+Para compilar, precisa das ferramentas de linha de comando da Apple com o SDK do macOS 26 ou mais novo (`xcode-select --install`). Não precisa do Xcode nem de nenhuma dependência.
 
 Clone este repositório e, na pasta dele:
 
@@ -25,7 +41,11 @@ Clone este repositório e, na pasta dele:
 open "/Applications/MicPin+.app"
 ```
 
-O app é assinado localmente (ad-hoc). Ele não pede permissão de microfone nem de acessibilidade, porque nunca abre o microfone e nunca grava: só lê e altera propriedades dos dispositivos de áudio.
+### Permissões
+
+O MicPin+ não pede permissão de microfone nem de acessibilidade, porque nunca abre o microfone e nunca grava: só lê e altera propriedades dos dispositivos de áudio.
+
+A única permissão possível é a de Bluetooth, e só se você ligar "Reconectar o fone com um clique", que vem desligado. Como o app é assinado localmente (ad-hoc), o macOS pode pedi-la de novo depois de uma atualização.
 
 Se o MicPin original estiver aberto, feche-o: os dois disputam a entrada. O MicPin+ avisa e oferece "Encerrar o MicPin original" no menu.
 
@@ -60,7 +80,7 @@ Na primeira execução, a reserva contém só o microfone interno. Ou seja, sem 
 
 Clique no ícone para abrir o menu.
 
-A primeira linha mostra o microfone em uso e o motivo. Abaixo vêm o volume, os microfones conectados e os comandos. A chave "MicPin+ ativo" pausa o app inteiro.
+A primeira linha mostra o microfone em uso e o motivo. Abaixo vêm a qualidade do som do fone, o volume de entrada e os microfones conectados. No rodapé, a chave "Ativo" pausa o app inteiro, e os três ícones abrem os Ajustes do MicPin+ (⌘,), abrem os Ajustes de Som e encerram o app (⌘Q).
 
 ### Escolher um microfone
 
@@ -104,6 +124,25 @@ Em Ajustes do MicPin+, cada microfone fica em um de três estados: na reserva, f
 
 Marcar "nunca usar automaticamente" (no submenu ou nos Ajustes) também apaga as regras que apontam para aquele microfone. Se você o escolher à mão depois, a regra volta. A troca rápida ainda pode oferecê-lo, porque é uma ação sua.
 
+### Qualidade do som do fone
+
+O menu mostra em que qualidade o fone está tocando:
+
+| Barras | Nível | Taxa | O que significa |
+|---|---|---|---|
+| três | Máximo | 44,1 kHz ou mais | modo de música |
+| duas | Reduzido | entre 16 e 44,1 kHz | nos AirPods, 24 kHz é o modo de ligação |
+| uma | Ligação | 16 kHz ou menos | modo de ligação dos fones mais antigos |
+
+Com um fone Bluetooth, as mesmas barras aparecem ao lado do ícone na barra de menus. Dá para tirá-las nos Ajustes.
+
+Às vezes o fone fica **preso** no modo de ligação sem nenhum app usando o microfone dele, por exemplo depois de o iPhone e o Mac disputarem os AirPods. Trocar o microfone não resolve: é preciso derrubar a conexão Bluetooth. Quando isso dura mais de 5 segundos, o MicPin+ avisa, e a linha da qualidade no menu vira um botão:
+
+- por padrão, ela abre os Ajustes de Bluetooth;
+- com "Reconectar o fone com um clique" ligado, o próprio app desconecta e reconecta o fone e depois confere a taxa, para dizer se resolveu.
+
+Se continuar reduzido, guarde o fone no estojo por uns 10 segundos. Para o iPhone parar de puxar os AirPods, escolha no iPhone, nos ajustes dos AirPods, Conectar a Este iPhone → Quando Conectado pela Última Vez a Este iPhone.
+
 ### Volume de entrada
 
 O controle do menu ajusta o volume do microfone em uso. O valor é guardado por microfone e reaplicado quando o app abre, quando aquele microfone volta a ser a entrada ou quando é reconectado. Fora isso o app não mexe, então o ajuste automático de um app de chamada é respeitado. Com o MicPin+ pausado, nada é reaplicado.
@@ -112,17 +151,18 @@ Alguns microfones não permitem ajuste; o menu diz isso no lugar do controle.
 
 ### Avisos
 
-Um aviso curto aparece sob a barra de menu quando o microfone ou o motivo mudam, sem tirar o foco do que você está fazendo. Ele também aparece quando a troca rápida não tem para onde ir, quando o MicPin original é aberto e quando o app desiste de insistir (veja abaixo). "Mostrar avisos" desliga todos, menos o da troca rápida sem destino.
+Um aviso curto aparece sob a barra de menu quando o microfone ou o motivo mudam, sem tirar o foco do que você está fazendo. Ele também aparece quando a troca rápida não tem para onde ir, quando o MicPin original é aberto e quando o app desiste de insistir (veja abaixo). "Mostrar avisos" desliga todos, menos os que respondem a um clique seu e o de som preso, que tem a própria chave.
 
 ### Ícone
 
 | Ícone | Significado |
 |---|---|
-| microfone cheio | mantendo o microfone escolhido |
-| microfone cheio com um ponto | há uma escolha passageira |
+| microfone cheio, com um + | mantendo o microfone escolhido |
+| um ponto no lugar do + | há uma escolha passageira |
+| um x no lugar do + | o microfone desejado não está conectado |
 | microfone cortado | pausado |
-| microfone com um x | o microfone desejado não está conectado |
 | microfone vazado | nada escolhido, vale o macOS |
+| barras ao lado | qualidade do som do fone Bluetooth |
 
 ### Idioma
 
@@ -207,10 +247,11 @@ defaults delete io.github.wendersonrodrigues.micpinplus
 ./build.sh                                   # instala em /Applications
 ./build.sh "$HOME/Applications/MicPin+.app"  # ou em outro lugar
 UNIVERSAL=1 ./build.sh                       # arm64 + x86_64
+./package.sh                                 # gera o instalável em dist/
 ./test.sh                                    # testes, sem XCTest
 ```
 
-O `build.sh` só substitui uma versão anterior do próprio MicPin+, e encerra o app se ele estiver rodando.
+O `build.sh` só substitui uma versão anterior do próprio MicPin+, e encerra essa cópia se ela estiver rodando.
 
 | Arquivo | Conteúdo |
 |---|---|
@@ -218,6 +259,8 @@ O `build.sh` só substitui uma versão anterior do próprio MicPin+, e encerra o
 | `Sources/Audio.swift` | leitura e escrita no CoreAudio |
 | `Sources/App.swift` | o controlador: eventos, temporizadores, ações |
 | `Sources/Menu.swift`, `Settings.swift`, `Notice.swift` | interface |
+| `Sources/Glyph.swift` | desenho do ícone da barra e das barras de qualidade |
+| `Sources/Bluetooth.swift` | reconexão do fone, só quando ligada nos Ajustes |
 | `Sources/HotKey.swift` | atalho global |
 | `Sources/Preferences.swift`, `Strings.swift` | preferências e textos |
 | `Sources/main.swift` | opções de linha de comando e início do app |

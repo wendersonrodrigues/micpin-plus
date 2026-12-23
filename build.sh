@@ -9,8 +9,8 @@ set -euo pipefail
 
 BUNDLE_ID="io.github.wendersonrodrigues.micpinplus"
 
-# Deliberately not "MicPin+": pgrep and pkill read their argument as a regular
-# expression, where that would match the original MicPin.
+# Deliberately not "MicPin+": pgrep and the like read their argument as a
+# regular expression, where that would match the original MicPin.
 EXECUTABLE="MicPinPlus"
 
 # A relative destination means relative to where the script was called from.
@@ -53,6 +53,7 @@ compile() {
         -framework AppKit \
         -framework Carbon \
         -framework CoreAudio \
+        -framework IOBluetooth \
         -framework ServiceManagement \
         -o "$2" \
         Sources/*.swift
@@ -81,10 +82,18 @@ echo "Signing ad-hoc…"
 codesign --force --sign - "$NEW"
 codesign --verify --strict --verbose=1 "$NEW"
 
-if pgrep -x "$EXECUTABLE" >/dev/null; then
+# Only the copy being replaced: building somewhere else must not stop the
+# installed app.
+running() {
+    ps -axo pid=,comm= | while read -r pid path; do
+        if [[ $path == "$APP/Contents/MacOS/$EXECUTABLE" ]]; then echo "$pid"; fi
+    done
+}
+
+if [[ -n $(running) ]]; then
     echo "Stopping running MicPin+…"
-    pkill -x "$EXECUTABLE" || true
-    while pgrep -x "$EXECUTABLE" >/dev/null; do sleep 0.2; done
+    running | xargs kill
+    while [[ -n $(running) ]]; do sleep 0.2; done
 fi
 
 mkdir -p "$(dirname "$APP")"
