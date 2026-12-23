@@ -23,6 +23,14 @@ struct Render {
 
                 menu(scenes(), to: directory.appendingPathComponent("menu-\(name).png"))
                 menu(quickScenes(), to: directory.appendingPathComponent("quick-\(name).png"), pointedAt: true)
+                menu(soundScenes(), to: directory.appendingPathComponent("sound-\(name).png"))
+                menu(longNameScenes(), to: directory.appendingPathComponent("long-\(name).png"))
+                menu(longNameScenes(), to: directory.appendingPathComponent("long-pointed-\(name).png"),
+                     pointedAt: true)
+                menu(stuckScenes(), to: directory.appendingPathComponent("stuck-pointed-\(name).png"),
+                     pointedAt: true)
+                menu(Array(scenes().prefix(2)), to: directory.appendingPathComponent("footer-\(name).png"),
+                     hoveredButton: 1)
                 icons(to: directory.appendingPathComponent("icons-\(name).png"))
 
                 let settings = SettingsController(SettingsActions(state: { headsetState() }))
@@ -95,21 +103,78 @@ struct Render {
         ]
     }
 
+    static func playing(_ rate: Double, micInUse: Bool = false, _ change: (inout MenuModel) -> Void = { _ in })
+        -> MenuModel {
+        var model = MenuModel(state: headsetState(), devices: devices, shortcut: HotKey.standard.display,
+                              volume: 0.6, sound: Sound(sampleRate: rate, isHeadsetMicInUse: micInUse))
+        change(&model)
+
+        return model
+    }
+
+    static func stuckScenes() -> [MenuModel] {
+        [
+            playing(24000) { $0.isStuck = true },
+            playing(24000) {
+                $0.isStuck = true
+                $0.reconnects = true
+            },
+        ]
+    }
+
+    /// The three qualities, a call that explains itself, stuck and reconnecting.
+    static func soundScenes() -> [MenuModel] {
+        [
+            playing(48000),
+            playing(24000),
+            playing(16000, micInUse: true),
+            stuckScenes()[1],
+            playing(48000) {
+                $0.sound = nil
+                $0.isReconnecting = true
+            },
+        ]
+    }
+
+    /// A headset with an everyday long name, where it appears most.
+    static func longNameScenes() -> [MenuModel] {
+        let name = "AirPods Pro de Guilherme"
+        let devices = [
+            devices[0],
+            AudioDevice(id: 2, uid: "AA:input", name: name, transport: 0x626c_7565),
+        ]
+        let mics = devices.map(\.mic)
+        var state = State(mics: mics, currentMicUID: mics[0].uid, now: Date())
+        state.output = Output(uid: "AA:output", name: name, transport: .bluetooth)
+        state.rules = [Rule(output: DeviceRef(state.output!), mic: DeviceRef(mics[0]))]
+
+        var using = state
+        using.rules = [Rule(output: DeviceRef(state.output!), mic: DeviceRef(mics[1]))]
+        using.currentMicUID = mics[1].uid
+
+        return [state, using].map {
+            MenuModel(state: $0, devices: devices, shortcut: HotKey.standard.display, volume: 0.6,
+                      sound: Sound(sampleRate: 44100, isHeadsetMicInUse: false))
+        }
+    }
+
+    /// Every mark, without and with the dot, at each quality and without bars.
     static func icons(to url: URL) {
-        var paused = headsetState()
-        paused.isPaused = true
-        var missing = headsetState()
-        missing.mics = []
-        var passing = headsetState()
-        passing.quickSwitch()
+        let qualities: [SoundQuality?] = [nil, .full, .reduced, .call]
+        let marks: [GlyphMark] = [.normal, .idle, .paused, .missing]
+        let variants = marks.flatMap { mark in [false, true].map { (mark, $0) } }
+        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: 40 * qualities.count + 8,
+                                           height: 26 * variants.count + 8))
 
-        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: 160, height: 32))
-
-        for (index, state) in [headsetState(), paused, missing, passing].enumerated() {
-            let view = NSImageView(frame: NSRect(x: 8 + CGFloat(index) * 40, y: 4, width: 28, height: 24))
-            view.image = statusImage(state, sound: nil, showsQuality: true)
-            view.contentTintColor = .labelColor
-            sheet.addSubview(view)
+        for (row, variant) in variants.enumerated() {
+            for (column, quality) in qualities.enumerated() {
+                let image = statusGlyph(variant.0, dotted: variant.1, quality: quality)
+                let view = NSImageView(frame: NSRect(x: 8 + column * 40, y: Int(sheet.frame.height) - 30 - row * 26,
+                                                     width: 32, height: 22))
+                view.image = image
+                view.contentTintColor = .labelColor
+                sheet.addSubview(view)
+            }
         }
 
         save(sheet, to: url)
@@ -130,7 +195,8 @@ struct Render {
         state.reserve = [DeviceRef(mics[0])]
         state.rules = [Rule(output: DeviceRef(state.output!), mic: DeviceRef(mics[0]))]
 
-        let model = MenuModel(state: state, devices: devices, shortcut: HotKey.standard.display, volume: 0.7)
+        let model = MenuModel(state: state, devices: devices, shortcut: HotKey.standard.display, volume: 0.7,
+                              sound: Sound(sampleRate: 48000, isHeadsetMicInUse: false))
         L10n.language = .ptBR
 
         let images = [NSAppearance.Name.aqua, .darkAqua].map { appearance -> NSImage in
@@ -203,14 +269,15 @@ struct Render {
     }
 
     /// Stacks each scene's rows as the menu would, side by side.
-    static func menu(_ models: [MenuModel], to url: URL, pointedAt: Bool = false) {
+    static func menu(_ models: [MenuModel], to url: URL, pointedAt: Bool = false, hoveredButton: Int? = nil) {
         // A released item takes its view with it, so hold them until saved.
         var alive: [NSMenuItem] = []
         defer { withExtendedLifetime(alive) {} }
 
         let columns = models.map { model -> NSView in
-            let items = menuItems(model, MenuActions())
-            alive += items
+            let all = menuItems(model, MenuActions())
+            alive += all
+            let items = all.filter { !$0.isHidden }
             let width = items.compactMap { $0.view?.frame.width }.max() ?? 0
             let heights = items.map { $0.view?.frame.height ?? 11 }
             let column = Backdrop(frame: NSRect(x: 0, y: 0, width: width,
@@ -221,6 +288,12 @@ struct Render {
                 y -= height
                 let view = item.view ?? Separator(frame: NSRect(x: 0, y: 0, width: width, height: height))
                 (view as? QuickSwitchRowView)?.looksPointedAt = pointedAt
+                (view as? QualityRowView)?.looksPointedAt = pointedAt
+                (view as? FooterRowView)?.looksPointedAt = pointedAt && hoveredButton == nil
+
+                if let index = hoveredButton {
+                    (view as? FooterRowView)?.buttons[index].looksPointedAt = true
+                }
                 let slot = NSView(frame: NSRect(x: 0, y: y, width: width, height: height))
                 slot.addSubview(view)
                 column.addSubview(slot)

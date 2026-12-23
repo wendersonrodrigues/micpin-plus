@@ -348,7 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         link.isBusy || soundReport != nil
     }
 
-    func reconnectHeadset() {
+    private func reconnectHeadset() {
         guard Prefs.reconnects, !isReconnecting,
               let output = Audio.defaultOutput(), output.isBluetoothHeadset else {
             return
@@ -484,10 +484,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let devices = Audio.inputDevices()
         let state = State.current(devices)
         let current = devices.first { $0.uid == state.currentMic?.uid }
+        let sound = Audio.sound(of: state.output, among: devices)
+        let isStuck = stuck.isStuck && sound.map { isSoundStuck(state, $0) } == true
         let model = MenuModel(state: state, devices: devices,
                               isOriginalRunning: !BundleID.running(BundleID.original).isEmpty,
                               shortcut: isShortcutTaken ? nil : Prefs.hotKey?.display,
-                              volume: current.flatMap { Audio.inputVolume($0.id) })
+                              volume: current.flatMap { Audio.inputVolume($0.id) },
+                              sound: sound, isStuck: isStuck, reconnects: Prefs.reconnects,
+                              isReconnecting: isReconnecting)
 
         menuItems(model, menuActions()).forEach(menu.addItem)
     }
@@ -546,6 +550,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
 
                 Prefs.volumes[mic.uid] = volume
+            },
+            reconnect: { [weak self] in
+                self?.reconnectHeadset()
+            },
+            openBluetoothSettings: {
+                guard let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") else {
+                    return
+                }
+
+                NSWorkspace.shared.open(url)
             }
         )
     }

@@ -29,6 +29,7 @@ enum L10n {
     static var neverUse: String { t("Nunca usar automaticamente", "Never use automatically") }
     static var quitOriginal: String { t("Encerrar o MicPin original", "Quit the original MicPin") }
     static var appEnabled: String { t("MicPin+ ativo", "MicPin+ on") }
+    static var activeShort: String { t("Ativo", "On") }
     static var appSettings: String { t("Ajustes do MicPin+…", "MicPin+ Settings…") }
     static var soundSettings: String { t("Ajustes de Som…", "Sound Settings…") }
     static var quit: String { t("Encerrar MicPin+", "Quit MicPin+") }
@@ -108,6 +109,16 @@ enum L10n {
         t("Não foi possível reconectar o fone. Reconecte pelo menu Bluetooth.",
           "Couldn’t reconnect the headset. Reconnect it from the Bluetooth menu.")
     }
+
+    static var stuckSubtitle: String {
+        t("Preso: nenhum app usa o microfone do fone", "Stuck: no app is using the headset mic")
+    }
+    static var headsetMicInUse: String {
+        t("Um app está usando o microfone do fone", "An app is using the headset mic")
+    }
+    static var reconnect: String { t("Reconectar o fone", "Reconnect the headset") }
+    static var openBluetoothSettings: String { t("Abrir Ajustes de Bluetooth", "Open Bluetooth Settings") }
+    static var reconnecting: String { t("Reconectando…", "Reconnecting…") }
 
     // MARK: Settings
 
