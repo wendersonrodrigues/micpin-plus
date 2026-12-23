@@ -9,7 +9,9 @@ private final class NoticePanel: NSPanel {
 }
 
 final class Notice {
-    private static let duration: TimeInterval = 2
+    static let brief: TimeInterval = 2
+    /// For a sentence that asks the user to do something.
+    static let long: TimeInterval = 6
     private static let textWidth: CGFloat = 320
     private static let margin: CGFloat = 8
 
@@ -30,7 +32,7 @@ final class Notice {
     private var dismissal: DispatchWorkItem?
 
     /// A newer notice replaces the text and starts the time over.
-    func show(_ text: String, below button: NSStatusBarButton?) {
+    func show(_ text: String, below button: NSStatusBarButton?, for duration: TimeInterval = Notice.brief) {
         let view = Self.view(text)
         // Read first: becoming the content view resizes it to the old panel.
         let size = view.frame.size
@@ -64,7 +66,7 @@ final class Notice {
         dismissal?.cancel()
 
         let work = DispatchWorkItem { [weak self] in self?.dismiss() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.duration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
         dismissal = work
     }
 

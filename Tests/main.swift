@@ -812,6 +812,142 @@ test("time left is rounded up to whole minutes") {
     expect(L10n.remaining(.until(start + 2461), now: start), "Faltam 42 min")
 }
 
+// MARK: - Sound quality
+
+func sound(_ rate: Double, micInUse: Bool = false) -> Sound {
+    Sound(sampleRate: rate, isHeadsetMicInUse: micInUse)
+}
+
+test("quality levels at their boundaries") {
+    expect(SoundQuality(sampleRate: 48000), .full)
+    expect(SoundQuality(sampleRate: 44100), .full)
+    expect(SoundQuality(sampleRate: 44099), .reduced)
+    expect(SoundQuality(sampleRate: 24000), .reduced)
+    expect(SoundQuality(sampleRate: 16001), .reduced)
+    expect(SoundQuality(sampleRate: 16000), .call)
+    expect(SoundQuality(sampleRate: 8000), .call)
+    expect(SoundQuality(sampleRate: 0), nil)
+    expect(SoundQuality(sampleRate: -1), nil)
+}
+
+test("a headset in call mode with its mic unused is stuck") {
+    expect(isSoundStuck(state(), sound(24000)), true)
+    expect(isSoundStuck(state(), sound(16000)), true)
+}
+
+test("music mode is not stuck") {
+    expect(isSoundStuck(state(), sound(48000)), false)
+}
+
+test("an app using the headset mic explains the low quality") {
+    expect(isSoundStuck(state(), sound(24000, micInUse: true)), false)
+}
+
+test("the headset mic being the input explains the low quality") {
+    expect(isSoundStuck(state(current: soundcore), sound(24000)), false)
+}
+
+test("a headset with no mic listed counts as unused") {
+    expect(isSoundStuck(state(mics: [builtIn]), sound(24000)), true)
+}
+
+test("only a Bluetooth headset can be stuck") {
+    expect(isSoundStuck(state(output: speakers), sound(24000)), false)
+    expect(isSoundStuck(state(output: fifineOut), sound(16000)), false)
+    expect(isSoundStuck(state(output: nil), sound(16000)), false)
+    expect(isSoundStuck(state(), sound(0)), false)
+}
+
+let uidA = soundcoreOut.uid
+
+test("stuck is believed only after the confirmation, and said once") {
+    var gate = StuckGate()
+    expect(gate.observe(true, output: uidA, at: start), false)
+    expect(gate.confirmAt, start + 5)
+    expect(gate.observe(true, output: uidA, at: start + 4.9), false)
+    expect(gate.isStuck, false)
+
+    expect(gate.observe(true, output: uidA, at: start + 5), true)
+    expect(gate.isStuck, true)
+    expect(gate.confirmAt, nil)
+    expect(gate.observe(true, output: uidA, at: start + 60), false)
+}
+
+test("a condition that clears in time starts over") {
+    var gate = StuckGate()
+    _ = gate.observe(true, output: uidA, at: start)
+    expect(gate.observe(false, output: uidA, at: start + 3), false)
+    expect(gate.confirmAt, nil)
+
+    expect(gate.observe(true, output: uidA, at: start + 4), false)
+    expect(gate.observe(true, output: uidA, at: start + 8), false)
+    expect(gate.observe(true, output: uidA, at: start + 9), true)
+}
+
+test("a new episode is announced again") {
+    var gate = StuckGate()
+    _ = gate.observe(true, output: uidA, at: start)
+    _ = gate.observe(true, output: uidA, at: start + 5)
+    _ = gate.observe(false, output: uidA, at: start + 10)
+    expect(gate.isStuck, false)
+
+    _ = gate.observe(true, output: uidA, at: start + 20)
+    expect(gate.observe(true, output: uidA, at: start + 25), true)
+}
+
+test("another output starts over") {
+    var gate = StuckGate()
+    _ = gate.observe(true, output: uidA, at: start)
+    _ = gate.observe(true, output: uidA, at: start + 5)
+
+    expect(gate.observe(true, output: airPodsOut.uid, at: start + 6), false)
+    expect(gate.isStuck, false)
+    expect(gate.observe(true, output: airPodsOut.uid, at: start + 11), true)
+}
+
+test("a hushed episode is shown but not said, and the next one is") {
+    var gate = StuckGate()
+    _ = gate.observe(true, output: uidA, at: start)
+    gate.hush()
+    expect(gate.observe(true, output: uidA, at: start + 5), false)
+    expect(gate.isStuck, true)
+
+    _ = gate.observe(false, output: uidA, at: start + 6)
+    _ = gate.observe(true, output: uidA, at: start + 7)
+    expect(gate.observe(true, output: uidA, at: start + 12), true)
+}
+
+// MARK: - Bluetooth address
+
+test("the address is read from either half of a headset") {
+    expect(bluetoothAddress(in: "AA-BB-CC-DD-EE-78:output"), "AA-BB-CC-DD-EE-78")
+    expect(bluetoothAddress(in: "aa-bb-cc-dd-ee-78:input"), "aa-bb-cc-dd-ee-78")
+    expect(bluetoothAddress(in: "AA-BB-CC-DD-EE-78"), "AA-BB-CC-DD-EE-78")
+}
+
+test("anything else is not an address") {
+    for uid in ["BuiltInSpeakerDevice", "AA-BB-CC-DD-EE:output", "AA-BB-CC-DD-EE-78-99:output",
+                "AA-BB-CC-DD-EE-7G:output", "AA:BB:CC:DD:EE:78", "xAA-BB-CC-DD-EE-78:output",
+                "AA-BB-CC-DD-EE-78x", "AA-BB-CC-DD-EE-78\n", ""] {
+        expect(bluetoothAddress(in: uid), nil)
+    }
+}
+
+// MARK: - Sound strings
+
+test("levels and rates are written per language") {
+    expect(L10n.soundTitle(.full), "Som do fone: Máximo")
+    expect(L10n.kilohertz(48000), "48 kHz")
+    expect(L10n.kilohertz(44100), "44,1 kHz")
+    expect(L10n.statusSoundValue(.reduced, 24000, isStuck: true), "Reduzido (24 kHz), preso")
+    expect(L10n.reconnectedNotice(.full, 48000), "Som do fone: Máximo, 48 kHz")
+
+    L10n.language = .en
+    expect(L10n.soundTitle(.call), "Headset sound: Call")
+    expect(L10n.kilohertz(44100), "44.1 kHz")
+    L10n.language = .ptBR
+}
+
 // MARK: - Result
 
 if failures.isEmpty {

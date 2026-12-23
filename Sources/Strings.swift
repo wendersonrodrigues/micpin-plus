@@ -67,7 +67,61 @@ enum L10n {
         t("\(name) (não conectado)", "\(name) (not connected)")
     }
 
+    // MARK: Sound quality
+
+    static func quality(_ quality: SoundQuality) -> String {
+        switch quality {
+        case .full: return t("Máximo", "Maximum")
+        case .reduced: return t("Reduzido", "Reduced")
+        case .call: return t("Ligação", "Call")
+        }
+    }
+
+    static func kilohertz(_ sampleRate: Double) -> String {
+        let value = (sampleRate / 100).rounded() / 10
+        let number = value == value.rounded() ? "\(Int(value))" : String(format: "%.1f", value)
+
+        return t(number.replacingOccurrences(of: ".", with: ","), number) + " kHz"
+    }
+
+    static func soundTitle(_ level: SoundQuality) -> String {
+        "\(headsetSound): \(quality(level))"
+    }
+
+    static var headsetSound: String { t("Som do fone", "Headset sound") }
+
+    static func stuckNotice(_ name: String) -> String {
+        t("\(name): som preso em qualidade reduzida. Abra o menu do MicPin+ para resolver.",
+          "\(name): sound stuck in reduced quality. Open the MicPin+ menu to fix it.")
+    }
+
+    static func reconnectedNotice(_ level: SoundQuality, _ sampleRate: Double) -> String {
+        "\(soundTitle(level)), \(kilohertz(sampleRate))"
+    }
+
+    static var stillReducedNotice: String {
+        t("O fone reconectou, mas o som continua reduzido. Guarde-o no estojo por 10 segundos.",
+          "The headset reconnected, but the sound is still reduced. Put it in its case for 10 seconds.")
+    }
+
+    static var reconnectFailedNotice: String {
+        t("Não foi possível reconectar o fone. Reconecte pelo menu Bluetooth.",
+          "Couldn’t reconnect the headset. Reconnect it from the Bluetooth menu.")
+    }
+
     // MARK: Settings
+
+    static var warnWhenStuck: String { t("Avisar quando o som ficar preso", "Warn when the sound gets stuck") }
+    static var showQualityInMenuBar: String {
+        t("Mostrar qualidade na barra de menus", "Show quality in the menu bar")
+    }
+    static var reconnectWithClick: String {
+        t("Reconectar o fone com um clique", "Reconnect the headset with one click")
+    }
+    static var reconnectHint: String {
+        t("O macOS pede permissão de Bluetooth na primeira vez.",
+          "macOS asks for Bluetooth permission the first time.")
+    }
 
     static var settingsTitle: String { t("Ajustes do MicPin+", "MicPin+ Settings") }
     static var general: String { t("Geral", "General") }
@@ -161,6 +215,13 @@ enum L10n {
     // MARK: --status
 
     static var statusOutput: String { t("saída atual", "current output") }
+    static var statusSound: String { t("som do fone", "headset sound") }
+
+    static func statusSoundValue(_ level: SoundQuality, _ sampleRate: Double, isStuck: Bool) -> String {
+        let value = "\(quality(level)) (\(kilohertz(sampleRate)))"
+
+        return isStuck ? value + t(", preso", ", stuck") : value
+    }
     static var statusInput: String { t("entrada atual", "current input") }
     static var statusRule: String { t("regra aplicada", "applied rule") }
     static var statusReason: String { t("motivo", "reason") }

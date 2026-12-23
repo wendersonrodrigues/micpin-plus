@@ -227,45 +227,27 @@ struct QuickRow {
 
 // MARK: - Status icon
 
-func statusImage(_ state: State) -> NSImage? {
-    let symbol: String
+/// The quality belongs to the icon only for a Bluetooth headset, and only if
+/// wanted there.
+func statusImage(_ state: State, sound: Sound?, showsQuality: Bool) -> NSImage {
+    let mark: GlyphMark
 
     if state.isPaused {
-        symbol = "mic.slash.fill"
+        mark = .paused
     } else if state.isWantedMicMissing {
-        symbol = "mic.fill.badge.xmark"
+        mark = .missing
     } else if decide(state).mic == nil {
-        symbol = "mic"
+        mark = .idle
     } else {
-        symbol = "mic.fill"
+        mark = .normal
     }
 
-    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "MicPin+")
-        ?? NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "MicPin+")
+    let isHeadset = state.output?.isBluetoothHeadset == true
+    let quality = showsQuality && isHeadset ? sound?.quality : nil
+    let image = statusGlyph(mark, dotted: !state.isPaused && state.overrideMic != nil, quality: quality)
+    image.accessibilityDescription = quality.map { "MicPin+, \(L10n.soundTitle($0))" } ?? "MicPin+"
 
-    guard let image, !state.isPaused, state.overrideMic != nil else {
-        image?.isTemplate = true
-        return image
-    }
-
-    // A dot in the corner says the choice is a passing one.
-    let size = NSSize(width: image.size.width + 4, height: image.size.height)
-    let dotted = NSImage(size: size, flipped: false) { _ in
-        image.draw(in: NSRect(origin: .zero, size: image.size))
-
-        let dot = NSRect(x: size.width - 6, y: 0, width: 6, height: 6)
-        NSGraphicsContext.current?.compositingOperation = .clear
-        NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
-        NSGraphicsContext.current?.compositingOperation = .sourceOver
-        NSColor.black.setFill()
-        NSBezierPath(ovalIn: dot).fill()
-
-        return true
-    }
-    dotted.isTemplate = true
-    dotted.accessibilityDescription = "MicPin+"
-
-    return dotted
+    return image
 }
 
 // MARK: - Menu row views

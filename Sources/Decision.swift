@@ -689,3 +689,112 @@ struct NoticeGate {
         last = nil
     }
 }
+
+// MARK: - Sound quality
+
+/// How a headset is playing: music mode, something in between, or call mode.
+enum SoundQuality: Int {
+    case call = 1
+    case reduced = 2
+    case full = 3
+
+    init?(sampleRate: Double) {
+        if sampleRate >= 44100 {
+            self = .full
+        } else if sampleRate > 16000 {
+            self = .reduced
+        } else if sampleRate > 0 {
+            self = .call
+        } else {
+            return nil
+        }
+    }
+}
+
+/// What the output is doing right now.
+struct Sound: Equatable {
+    var sampleRate: Double
+    /// Whether any app is using the mic of the output's own device.
+    var isHeadsetMicInUse: Bool
+
+    var quality: SoundQuality? { SoundQuality(sampleRate: sampleRate) }
+}
+
+extension Output {
+    var isBluetoothHeadset: Bool {
+        transport == .bluetooth && !isInternalSpeaker
+    }
+}
+
+/// A headset left in call mode with no reason to be: nothing is using its mic
+/// and it is not the input, where low quality would be expected.
+func isSoundStuck(_ state: State, _ sound: Sound) -> Bool {
+    guard let output = state.output, output.isBluetoothHeadset,
+          let quality = sound.quality, quality != .full,
+          !sound.isHeadsetMicInUse else {
+        return false
+    }
+
+    guard let mic = pairedMic(for: output, in: state.mics) else {
+        return true
+    }
+
+    return state.currentMicUID != mic.uid
+}
+
+/// Believes a stuck headset only if it is still stuck a while later: after a
+/// real call macOS takes a few seconds to return to music mode.
+struct StuckGate {
+    static let confirmation: TimeInterval = 5
+
+    private(set) var isStuck = false
+    private var output: String?
+    private var since: Date?
+    private var isHushed = false
+
+    /// When to look again, while the condition is seen but not yet confirmed.
+    var confirmAt: Date? {
+        isStuck ? nil : since?.addingTimeInterval(Self.confirmation)
+    }
+
+    /// Returns true once per episode, when it is time to say so.
+    mutating func observe(_ isSeen: Bool, output uid: String?, at now: Date) -> Bool {
+        if uid != output {
+            self = StuckGate()
+            output = uid
+        }
+
+        guard isSeen else {
+            isStuck = false
+            since = nil
+            isHushed = false
+            return false
+        }
+
+        let first = since ?? now
+        since = first
+
+        guard !isStuck, now.timeIntervalSince(first) >= Self.confirmation else {
+            return false
+        }
+
+        isStuck = true
+
+        return !isHushed
+    }
+
+    /// The user has just been told about this episode some other way.
+    mutating func hush() {
+        isHushed = true
+    }
+}
+
+// MARK: - Bluetooth
+
+/// The device address inside a CoreAudio UID such as "AA-BB-CC-DD-EE-78:output".
+/// Strict, so that nothing but a Bluetooth device is ever disconnected.
+func bluetoothAddress(in uid: String) -> String? {
+    let pattern = "^([0-9A-F]{2}-){5}[0-9A-F]{2}(?=:|\\z)"
+
+    return uid.range(of: pattern, options: [.regularExpression, .caseInsensitive]).map { String(uid[$0]) }
+}

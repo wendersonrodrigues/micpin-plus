@@ -107,7 +107,7 @@ struct Render {
 
         for (index, state) in [headsetState(), paused, missing, passing].enumerated() {
             let view = NSImageView(frame: NSRect(x: 8 + CGFloat(index) * 40, y: 4, width: 28, height: 24))
-            view.image = statusImage(state)
+            view.image = statusImage(state, sound: nil, showsQuality: true)
             view.contentTintColor = .labelColor
             sheet.addSubview(view)
         }

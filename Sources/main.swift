@@ -33,6 +33,12 @@ private func transportName(_ transport: UInt32) -> String {
     }
 }
 
+// The reconnect's helper, see HeadsetLink.
+if let flag = CommandLine.arguments.firstIndex(of: HeadsetLink.dropArgument) {
+    let address = CommandLine.arguments.dropFirst(flag + 1).first
+    exit(address.map(HeadsetLink.dropLink) == true ? 0 : 1)
+}
+
 // Read only, like --status.
 if CommandLine.arguments.contains("--devices") {
     let mics = Audio.inputDevices().map(\.mic)
@@ -100,8 +106,15 @@ if CommandLine.arguments.contains("--status") {
         }
     }
 
+    var sound = L10n.none
+
+    if let now = Audio.sound(of: state.output, among: devices), let quality = now.quality {
+        sound = L10n.statusSoundValue(quality, now.sampleRate, isStuck: isSoundStuck(state, now))
+    }
+
     let rows = [
         (L10n.statusOutput, state.output?.name ?? L10n.unknown),
+        (L10n.statusSound, sound),
         (L10n.statusInput, state.currentMic?.name ?? L10n.unknown),
         (L10n.statusRule, rule),
         (L10n.statusReason, L10n.reason(decision.reason)),

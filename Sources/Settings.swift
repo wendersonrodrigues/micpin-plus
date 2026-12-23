@@ -6,6 +6,7 @@ struct SettingsActions {
     var state: () -> State
     var apply: (State) -> Void = { _ in }
     var languageChanged: () -> Void = {}
+    var iconChanged: () -> Void = {}
     var isShortcutTaken: () -> Bool = { false }
     var setShortcut: (HotKey?) -> Bool = { _ in true }
     var setRecording: (Bool) -> Void = { _ in }
@@ -91,6 +92,7 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
             row(L10n.openAtLogin, login),
             row(L10n.showNotices, notices),
         ])
+        let sound = soundCard()
 
         warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         warning.textColor = .systemRed
@@ -109,6 +111,7 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
         let sections: [NSView] = [
             sectionHeader(L10n.general), general,
+            sectionHeader(L10n.headsetSound), sound,
             sectionHeader(L10n.quickSwitchSection), shortcut,
             sectionHeader(L10n.microphonesLabel), padded(hint, vertical: 0), mics,
         ]
@@ -117,12 +120,43 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         stack.alignment = .leading
         stack.spacing = 6
         stack.setCustomSpacing(16, after: general)
+        stack.setCustomSpacing(16, after: sound)
         stack.setCustomSpacing(16, after: shortcut)
         stack.edgeInsets = NSEdgeInsets(top: 16, left: Self.margin, bottom: Self.margin, right: Self.margin)
         stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
 
         window.contentView = stack
         reload()
+    }
+
+    private func soundCard() -> NSView {
+        let warns = toggle(L10n.warnWhenStuck, isOn: Prefs.warnsWhenStuck, action: #selector(warningToggled(_:)))
+        let quality = toggle(L10n.showQualityInMenuBar, isOn: Prefs.showsQualityInMenuBar,
+                             action: #selector(menuBarQualityToggled(_:)))
+        let reconnect = toggle(L10n.reconnectWithClick, isOn: Prefs.reconnects,
+                               action: #selector(reconnectToggled(_:)))
+
+        let hint = NSTextField(wrappingLabelWithString: L10n.reconnectHint)
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        hint.preferredMaxLayoutWidth = Self.cardWidth - 24
+
+        // The hint tucks up under its own row, with no hairline between.
+        let explained = NSStackView(views: [row(L10n.reconnectWithClick, reconnect), padded(hint, vertical: 0)])
+        explained.orientation = .vertical
+        explained.alignment = .leading
+        explained.spacing = 0
+        explained.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 9, right: 0)
+
+        for view in explained.arrangedSubviews {
+            view.widthAnchor.constraint(equalToConstant: Self.cardWidth).isActive = true
+        }
+
+        return card([
+            row(L10n.warnWhenStuck, warns),
+            row(L10n.showQualityInMenuBar, quality),
+            explained,
+        ])
     }
 
     // MARK: Layout
@@ -484,6 +518,19 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     @objc private func noticesToggled(_ sender: NSSwitch) {
         Prefs.showsNotices = sender.state == .on
+    }
+
+    @objc private func warningToggled(_ sender: NSSwitch) {
+        Prefs.warnsWhenStuck = sender.state == .on
+    }
+
+    @objc private func menuBarQualityToggled(_ sender: NSSwitch) {
+        Prefs.showsQualityInMenuBar = sender.state == .on
+        actions.iconChanged()
+    }
+
+    @objc private func reconnectToggled(_ sender: NSSwitch) {
+        Prefs.reconnects = sender.state == .on
     }
 
     @objc private func loginToggled(_ sender: NSSwitch) {

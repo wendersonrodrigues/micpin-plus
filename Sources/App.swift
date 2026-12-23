@@ -41,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingSettled: DispatchWorkItem?
     private var wasPaused: Bool?
 
+    private var stuck = StuckGate()
+    private var stuckCheck: DispatchWorkItem?
+    private var soundListeners: [DeviceListener] = []
+    private let link = HeadsetLink()
+    private var soundReport: DispatchWorkItem?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
@@ -181,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func hardwareChanged() {
         fight.reset()
         rechecks.forEach { $0.cancel() }
+        link.devicesChanged()
+        watchSound()
         evaluate()
 
         rechecks = [0.4, 1.0, 2.5].map { delay in
@@ -210,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Possibly just a headset changing codec: change nothing yet.
             lookAgainSoon()
             pendingSettled?.cancel()
-            refreshIcon(state)
+            refreshSound(state, devices)
             return
         case .end:
             let ended = state.override
@@ -224,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         armExpiry()
-        refreshIcon(state)
+        refreshSound(state, devices)
         whenSettled()
 
         let decision = decide(state)
@@ -279,6 +287,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer.setEventHandler { [weak self] in self?.evaluate() }
         timer.resume()
         expiry = timer
+    }
+
+    // MARK: Sound quality
+
+    // Separate from hardwareChanged(): these say nothing about the input, so
+    // they neither enforce it nor give FightGuard another chance.
+    private func watchSound() {
+        soundListeners = []
+
+        let outputID = Audio.defaultOutputID
+        let micID = Audio.output(outputID)
+            .flatMap { Audio.headsetMic(of: $0, among: Audio.inputDevices()) }?.id
+        let watched: [(AudioDeviceID?, AudioObjectPropertySelector)] = [
+            (outputID, kAudioDevicePropertyNominalSampleRate),
+            (micID, kAudioDevicePropertyNominalSampleRate),
+            (micID, kAudioDevicePropertyDeviceIsRunningSomewhere),
+        ]
+
+        soundListeners = watched.compactMap { id, selector in
+            id.flatMap { DeviceListener($0, selector) { [weak self] in self?.soundChanged() } }
+        }
+    }
+
+    private func soundChanged() {
+        let devices = Audio.inputDevices()
+        refreshSound(State.current(devices), devices)
+    }
+
+    private func refreshSound(_ state: State, _ devices: [AudioDevice]) {
+        let sound = Audio.sound(of: state.output, among: devices)
+        statusItem.button?.image = statusImage(state, sound: sound,
+                                               showsQuality: Prefs.showsQualityInMenuBar)
+        watchStuck(state, sound)
+    }
+
+    private func watchStuck(_ state: State, _ sound: Sound?) {
+        let isSeen = sound.map { isSoundStuck(state, $0) } ?? false
+
+        // Its own preference: not one of the "which mic" notices.
+        if stuck.observe(isSeen, output: state.output?.uid, at: state.now),
+           Prefs.warnsWhenStuck, let name = state.output?.name {
+            notice.show(L10n.stuckNotice(name), below: statusItem.button, for: Notice.long)
+        }
+
+        stuckCheck?.cancel()
+        stuckCheck = nil
+
+        if let due = stuck.confirmAt {
+            let work = DispatchWorkItem { [weak self] in self?.soundChanged() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, due.timeIntervalSinceNow) + 0.1,
+                                          execute: work)
+            stuckCheck = work
+        }
+    }
+
+    // MARK: Reconnect
+
+    private var isReconnecting: Bool {
+        link.isBusy || soundReport != nil
+    }
+
+    func reconnectHeadset() {
+        guard Prefs.reconnects, !isReconnecting,
+              let output = Audio.defaultOutput(), output.isBluetoothHeadset else {
+            return
+        }
+
+        link.reconnect(outputUID: output.uid) { [weak self] succeeded in
+            if succeeded {
+                self?.reportSound(of: output.uid, triesLeft: 3)
+            } else {
+                self?.tellResult(L10n.reconnectFailedNotice)
+            }
+        }
+    }
+
+    // macOS needs a few seconds to return to the headset and settle its rate,
+    // and only then is there a truth to tell. A few one-shot looks, then give up.
+    private func reportSound(of uid: String, triesLeft: Int) {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else {
+                return
+            }
+
+            self.soundReport = nil
+
+            let devices = Audio.inputDevices()
+            let output = Audio.defaultOutput()
+
+            if output?.uid == uid, let sound = Audio.sound(of: output, among: devices),
+               let quality = sound.quality {
+                self.refreshSound(State.current(devices), devices)
+
+                if quality == .full {
+                    self.tellResult(L10n.reconnectedNotice(quality, sound.sampleRate))
+                } else {
+                    self.stuck.hush()
+                    self.tellResult(L10n.stillReducedNotice)
+                }
+            } else if triesLeft > 1 {
+                self.reportSound(of: uid, triesLeft: triesLeft - 1)
+            } else {
+                self.tellResult(L10n.reconnectFailedNotice)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+        soundReport = work
+    }
+
+    /// Answering a click, so shown even with notices off.
+    private func tellResult(_ text: String) {
+        notice.show(text, below: statusItem.button, for: Notice.long)
     }
 
     // MARK: Once settled
@@ -354,10 +474,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var state = State.current(Audio.inputDevices())
         edit(&state)
         apply(state)
-    }
-
-    private func refreshIcon(_ state: State) {
-        statusItem.button?.image = statusImage(state)
     }
 
     // MARK: Menu
@@ -439,6 +555,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settings = SettingsController(SettingsActions(
                 state: { State.current(Audio.inputDevices()) },
                 apply: { [weak self] in self?.apply($0) },
+                languageChanged: { [weak self] in self?.soundChanged() },
+                iconChanged: { [weak self] in self?.soundChanged() },
                 isShortcutTaken: { [weak self] in self?.isShortcutTaken ?? false },
                 setShortcut: { [weak self] in self?.setShortcut($0) ?? false },
                 // While recording, the shortcut has to reach the window.

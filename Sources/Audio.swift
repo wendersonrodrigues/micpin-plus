@@ -156,7 +156,7 @@ enum Audio {
         }
     }
 
-    private static func sampleRate(_ id: AudioDeviceID) -> Double? {
+    static func sampleRate(_ id: AudioDeviceID) -> Double? {
         var addr = address(kAudioDevicePropertyNominalSampleRate)
         var value: Float64 = 0
         var size = UInt32(MemoryLayout<Float64>.size)
@@ -166,6 +166,34 @@ enum Audio {
         }
 
         return value
+    }
+
+    /// Whether any process has audio running on the device.
+    static func isRunningSomewhere(_ id: AudioDeviceID) -> Bool {
+        var addr = address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+
+        return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr && value != 0
+    }
+
+    /// The input device that is the mic of this output's own headset.
+    static func headsetMic(of output: Output, among devices: [AudioDevice]) -> AudioDevice? {
+        let mic = pairedMic(for: output, in: devices.map(\.mic))
+
+        return devices.first { $0.uid == mic?.uid }
+    }
+
+    /// nil on the internal speaker, which has no quality worth showing.
+    static func sound(of output: Output?, among devices: [AudioDevice]) -> Sound? {
+        guard let output, !output.isInternalSpeaker,
+              let rate = sampleRate(defaultOutputID), rate > 0 else {
+            return nil
+        }
+
+        let isInUse = headsetMic(of: output, among: devices).map { isRunningSomewhere($0.id) } ?? false
+
+        return Sound(sampleRate: rate, isHeadsetMicInUse: isInUse)
     }
 
     private static func deviceIDs() -> [AudioDeviceID] {
@@ -370,5 +398,49 @@ enum Audio {
         AudioObjectAddPropertyListenerBlock(systemObject, &addr, DispatchQueue.main) { _, _ in
             handler()
         }
+    }
+}
+
+/// A listener on one device, removed when released.
+///
+/// The C callback rather than a block: Swift makes a new block object every time
+/// a closure crosses over, so a block listener cannot be reliably removed.
+final class DeviceListener {
+    // Looked up by number, so a callback already on its way when the listener
+    // is released finds nothing instead of a dead object. Main thread only.
+    private static var handlers: [Int: () -> Void] = [:]
+    private static var lastToken = 0
+
+    private static let callback: AudioObjectPropertyListenerProc = { _, _, _, context in
+        let token = Int(bitPattern: context)
+        DispatchQueue.main.async { DeviceListener.handlers[token]?() }
+
+        return noErr
+    }
+
+    private let device: AudioDeviceID
+    private let token: Int
+    private var addr: AudioObjectPropertyAddress
+
+    init?(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
+          handler: @escaping () -> Void) {
+        Self.lastToken += 1
+        self.device = device
+        token = Self.lastToken
+        addr = address(selector)
+
+        guard AudioObjectAddPropertyListener(device, &addr, Self.callback,
+                                             UnsafeMutableRawPointer(bitPattern: token)) == noErr else {
+            return nil
+        }
+
+        Self.handlers[token] = handler
+    }
+
+    // Fails for a device that has vanished, which took its listeners with it.
+    deinit {
+        Self.handlers[token] = nil
+        AudioObjectRemovePropertyListener(device, &addr, Self.callback,
+                                          UnsafeMutableRawPointer(bitPattern: token))
     }
 }

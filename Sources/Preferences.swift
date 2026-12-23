@@ -13,6 +13,9 @@ enum Prefs {
     private static let hotKeyKey = "hotKey"
     private static let noticesKey = "notices"
     private static let volumesKey = "volumes"
+    private static let stuckWarningKey = "warnsWhenStuck"
+    private static let menuBarQualityKey = "showsQualityInMenuBar"
+    private static let reconnectKey = "reconnects"
 
     static var isPaused: Bool {
         get { UserDefaults.standard.bool(forKey: pausedKey) }
@@ -27,6 +30,22 @@ enum Prefs {
     static var showsNotices: Bool {
         get { UserDefaults.standard.object(forKey: noticesKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: noticesKey) }
+    }
+
+    static var warnsWhenStuck: Bool {
+        get { UserDefaults.standard.object(forKey: stuckWarningKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: stuckWarningKey) }
+    }
+
+    static var showsQualityInMenuBar: Bool {
+        get { UserDefaults.standard.object(forKey: menuBarQualityKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: menuBarQualityKey) }
+    }
+
+    /// Off until asked for: it is the only thing that needs a permission.
+    static var reconnects: Bool {
+        get { UserDefaults.standard.bool(forKey: reconnectKey) }
+        set { UserDefaults.standard.set(newValue, forKey: reconnectKey) }
     }
 
     /// Input volume by mic UID, as the user last set it here.
