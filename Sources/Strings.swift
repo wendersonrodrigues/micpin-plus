@@ -110,6 +110,11 @@ enum L10n {
           "Couldn’t reconnect the headset. Reconnect it from the Bluetooth menu.")
     }
 
+    static var bluetoothDeniedNotice: String {
+        t("Sem permissão de Bluetooth. Libere o MicPin+ em Ajustes do Sistema, Privacidade e Segurança, Bluetooth.",
+          "No Bluetooth permission. Allow MicPin+ in System Settings, Privacy & Security, Bluetooth.")
+    }
+
     static var stuckSubtitle: String {
         t("Preso: nenhum app usa o microfone do fone", "Stuck: no app is using the headset mic")
     }
@@ -130,8 +135,8 @@ enum L10n {
         t("Reconectar o fone com um clique", "Reconnect the headset with one click")
     }
     static var reconnectHint: String {
-        t("O macOS pede permissão de Bluetooth na primeira vez.",
-          "macOS asks for Bluetooth permission the first time.")
+        t("O macOS pede permissão de Bluetooth ao ligar.",
+          "macOS asks for Bluetooth permission when you turn it on.")
     }
 
     static var settingsTitle: String { t("Ajustes do MicPin+", "MicPin+ Settings") }

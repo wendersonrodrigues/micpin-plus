@@ -10,7 +10,7 @@ import IOBluetooth
 // the app, on its own main thread. Here every wait is a notification or a
 // delayed block, never a blocked thread.
 
-final class HeadsetLink: NSObject {
+final class HeadsetLink: NSObject, CBCentralManagerDelegate {
     static let dropArgument = "--drop-link"
 
     // Measured: the link can take over 20 s to go down after being asked.
@@ -29,8 +29,30 @@ final class HeadsetLink: NSObject {
     private var helper: Process?
     private var completion: ((Bool) -> Void)?
     private var timers: [DispatchWorkItem] = []
+    private var asker: CBCentralManager?
+
+    static var isAllowed: Bool { CBManager.authorization == .allowedAlways }
+
+    static var isDenied: Bool {
+        [.denied, .restricted].contains(CBManager.authorization)
+    }
 
     var isBusy: Bool { stage != .idle }
+
+    /// Makes macOS ask, if it has not yet. Done when the option is turned on, so
+    /// that the click that needs it finds the question already answered.
+    func requestPermission() {
+        if CBManager.authorization == .notDetermined {
+            asker = CBCentralManager(delegate: self, queue: .main,
+                                     options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        }
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if CBManager.authorization != .notDetermined {
+            asker = nil
+        }
+    }
 
     /// The helper's whole job. false when the address is not one or the
     /// request was refused.
@@ -53,10 +75,7 @@ final class HeadsetLink: NSObject {
             return
         }
 
-        // Asking how the permission stands does not prompt.
-        let permission = CBManager.authorization
-
-        guard permission != .denied, permission != .restricted,
+        guard Self.isAllowed,
               let address = bluetoothAddress(in: outputUID) else {
             completion(false)
             return

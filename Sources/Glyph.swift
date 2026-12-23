@@ -24,7 +24,8 @@ func statusGlyph(_ mark: GlyphMark, dotted: Bool, quality: SoundQuality?) -> NSI
         NSColor.black.setFill()
         NSColor.black.setStroke()
 
-        drawMicrophone(isOutline: mark == .idle)
+        drawCapsule(isOutline: mark == .idle)
+        drawCradle(isPlain: mark == .paused)
 
         if mark == .paused {
             drawSlash()
@@ -66,7 +67,7 @@ private let centre = NSPoint(x: 8, y: 7.9)
 private let radius: CGFloat = 6.1
 private let line: CGFloat = 1.5
 
-private func drawMicrophone(isOutline: Bool) {
+private func drawCapsule(isOutline: Bool) {
     let capsule = NSRect(x: centre.x - 2.7, y: 5.4, width: 5.4, height: 11.6)
 
     if isOutline {
@@ -76,6 +77,19 @@ private func drawMicrophone(isOutline: Bool) {
         path.stroke()
     } else {
         NSBezierPath(roundedRect: capsule, xRadius: 2.7, yRadius: 2.7).fill()
+    }
+}
+
+/// `isPlain` leaves out the arrowheads, which the slash would cut to crumbs.
+private func drawCradle(isPlain: Bool) {
+    guard !isPlain else {
+        let arc = NSBezierPath()
+        arc.move(to: NSPoint(x: centre.x - radius, y: centre.y + 1.4))
+        arc.line(to: NSPoint(x: centre.x - radius, y: centre.y))
+        arc.appendArc(withCenter: centre, radius: radius, startAngle: 180, endAngle: 360)
+        arc.line(to: NSPoint(x: centre.x + radius, y: centre.y + 1.4))
+        strokeRounded(arc)
+        return
     }
 
     // Down the left side and along the bottom.
@@ -93,11 +107,12 @@ private func drawMicrophone(isOutline: Bool) {
     fillArrowhead(tip: NSPoint(x: centre.x + radius, y: centre.y + 2.6), heading: 90)
 }
 
-/// A plus, unless the corner has something more pressing to say.
+/// A plus, unless the corner has something more pressing to say. A missing mic
+/// comes before a passing choice.
 private func drawCorner(_ mark: GlyphMark, dotted: Bool) {
     let corner = NSPoint(x: 15.6, y: 14.6)
 
-    if dotted {
+    if dotted && mark != .missing {
         NSBezierPath(ovalIn: NSRect(x: corner.x - 2.4, y: corner.y - 2.4, width: 4.8, height: 4.8)).fill()
         return
     }

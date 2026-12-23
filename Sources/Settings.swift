@@ -7,6 +7,7 @@ struct SettingsActions {
     var apply: (State) -> Void = { _ in }
     var languageChanged: () -> Void = {}
     var iconChanged: () -> Void = {}
+    var reconnectEnabled: () -> Void = {}
     var isShortcutTaken: () -> Bool = { false }
     var setShortcut: (HotKey?) -> Bool = { _ in true }
     var setRecording: (Bool) -> Void = { _ in }
@@ -531,6 +532,10 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     @objc private func reconnectToggled(_ sender: NSSwitch) {
         Prefs.reconnects = sender.state == .on
+
+        if Prefs.reconnects {
+            actions.reconnectEnabled()
+        }
     }
 
     @objc private func loginToggled(_ sender: NSSwitch) {

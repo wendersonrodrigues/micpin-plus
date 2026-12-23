@@ -808,7 +808,9 @@ final class FooterRowView: HighlightingRowView {
         toggle.action = #selector(switched)
         toggle.setAccessibilityLabel(L10n.appEnabled)
         toggle.sizeToFit()
-        toggle.setFrameOrigin(NSPoint(x: Style.inset, y: (bounds.height - toggle.frame.height) / 2))
+        // The frame has room around the drawn switch; the drawing is what lines up.
+        toggle.setFrameOrigin(NSPoint(x: Style.inset - toggle.alignmentRectInsets.left,
+                                      y: (bounds.height - toggle.frame.height) / 2))
         addSubview(toggle)
 
         var x = width - Style.highlightInset - CGFloat(buttons.count) * Style.iconButton

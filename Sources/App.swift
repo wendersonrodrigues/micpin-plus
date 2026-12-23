@@ -327,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Its own preference: not one of the "which mic" notices.
         if stuck.observe(isSeen, output: state.output?.uid, at: state.now),
-           Prefs.warnsWhenStuck, let name = state.output?.name {
+           Prefs.warnsWhenStuck, !state.isPaused, let name = state.output?.name {
             notice.show(L10n.stuckNotice(name), below: statusItem.button, for: Notice.long)
         }
 
@@ -351,6 +351,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func reconnectHeadset() {
         guard Prefs.reconnects, !isReconnecting,
               let output = Audio.defaultOutput(), output.isBluetoothHeadset else {
+            return
+        }
+
+        guard !HeadsetLink.isDenied else {
+            tellResult(L10n.bluetoothDeniedNotice)
+            return
+        }
+
+        // The question was left open. Answer it first, then click again.
+        guard HeadsetLink.isAllowed else {
+            link.requestPermission()
             return
         }
 
@@ -571,6 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 apply: { [weak self] in self?.apply($0) },
                 languageChanged: { [weak self] in self?.soundChanged() },
                 iconChanged: { [weak self] in self?.soundChanged() },
+                reconnectEnabled: { [weak self] in self?.link.requestPermission() },
                 isShortcutTaken: { [weak self] in self?.isShortcutTaken ?? false },
                 setShortcut: { [weak self] in self?.setShortcut($0) ?? false },
                 // While recording, the shortcut has to reach the window.
