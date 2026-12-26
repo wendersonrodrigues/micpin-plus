@@ -1,8 +1,9 @@
 import AppKit
 
-// The app's own drawings: the menu bar icon and the sound quality bars. Drawn
-// in code rather than shipped as images, so they stay sharp at any scale and
-// every state shares one shape.
+// The app's own drawing: a sound wave with two peaks, which reads as an M. It is
+// the menu bar icon and the sound quality in the menu. Drawn in code rather than
+// shipped as images, so it stays sharp at any scale and every state shares one
+// shape.
 
 enum GlyphMark {
     case normal
@@ -13,28 +14,33 @@ enum GlyphMark {
     case missing
 }
 
-/// The menu bar icon: a microphone whose cradle is two arrows changing places.
-/// `dotted` says the current choice is a passing one; `quality` adds the bars,
-/// and nil leaves them out.
-func statusGlyph(_ mark: GlyphMark, dotted: Bool, quality: SoundQuality?) -> NSImage {
-    let bars = NSRect(x: 21.5, y: 3, width: 9, height: 11)
-    let size = NSSize(width: quality == nil ? 19 : bars.maxX, height: 18)
+extension SoundQuality {
+    /// How far the wave opens: all the way for music, down to a line in a call.
+    var openness: CGFloat {
+        switch self {
+        case .full: return 1
+        case .reduced: return 0.46
+        case .call: return 0
+        }
+    }
+}
+
+/// The menu bar icon: the wave, with a mark in the free corner above it.
+/// `dotted` says the current choice is a passing one.
+func statusGlyph(_ mark: GlyphMark, dotted: Bool, openness: CGFloat) -> NSImage {
+    let size = NSSize(width: Wave.size.width + 4.5, height: 18)
 
     let image = NSImage(size: size, flipped: false) { _ in
         NSColor.black.setFill()
         NSColor.black.setStroke()
 
-        drawCapsule(isOutline: mark == .idle)
-        drawCradle(isPlain: mark == .paused)
+        drawWave(centredOn: NSPoint(x: Wave.size.width / 2, y: size.height / 2), openness: openness,
+                 colour: .black)
 
         if mark == .paused {
             drawSlash()
         } else {
-            drawCorner(mark, dotted: dotted)
-        }
-
-        if let quality {
-            drawQualityBars(quality, in: bars, colour: .black)
+            drawCorner(mark, dotted: dotted, at: NSPoint(x: Wave.size.width + 1.6, y: 14.3))
         }
 
         return true
@@ -46,134 +52,80 @@ func statusGlyph(_ mark: GlyphMark, dotted: Bool, quality: SoundQuality?) -> NSI
     return image
 }
 
-/// Three rising bars, as many filled as the quality has.
-func drawQualityBars(_ quality: SoundQuality, in rect: NSRect, colour: NSColor) {
-    let count = SoundQuality.full.rawValue
-    let gap = rect.width * 0.17
-    let width = (rect.width - gap * CGFloat(count - 1)) / CGFloat(count)
+private enum Wave {
+    static let heights: [CGFloat] = [3, 7.5, 14, 7.5, 3.5, 7.5, 14, 7.5, 3]
+    static let bar: CGFloat = 1.2
+    /// A whole number of points, so every bar falls on the pixels alike.
+    static let step: CGFloat = 2
+    static let size = NSSize(width: step * CGFloat(heights.count - 1) + bar, height: 14)
+}
 
-    for index in 0..<count {
-        let height = rect.height * (0.4 + 0.3 * CGFloat(index))
-        let bar = NSRect(x: rect.minX + CGFloat(index) * (width + gap), y: rect.minY, width: width, height: height)
+/// Nine bars that shrink together. Closed, they become one unbroken line.
+func drawWave(centredOn centre: NSPoint, openness: CGFloat, colour: NSColor) {
+    colour.setFill()
 
-        colour.withAlphaComponent(index < quality.rawValue ? 1 : 0.28).setFill()
-        NSBezierPath(roundedRect: bar, xRadius: width * 0.35, yRadius: width * 0.35).fill()
+    let origin = centre.x - Wave.size.width / 2
+    let radius = Wave.bar / 2
+
+    guard openness > 0.02 else {
+        let line = NSRect(x: origin, y: centre.y - radius, width: Wave.size.width, height: Wave.bar)
+        NSBezierPath(roundedRect: line, xRadius: radius, yRadius: radius).fill()
+        return
+    }
+
+    for (index, full) in Wave.heights.enumerated() {
+        let height = max(Wave.bar, full * openness)
+        let bar = NSRect(x: origin + CGFloat(index) * Wave.step, y: centre.y - height / 2,
+                         width: Wave.bar, height: height)
+        NSBezierPath(roundedRect: bar, xRadius: radius, yRadius: radius).fill()
     }
 }
 
-// MARK: - Parts, on an 18 pt tall canvas
+// MARK: - Marks
 
-private let centre = NSPoint(x: 8, y: 7.9)
-private let radius: CGFloat = 6.1
 private let line: CGFloat = 1.5
 
-private func drawCapsule(isOutline: Bool) {
-    let capsule = NSRect(x: centre.x - 2.7, y: 5.4, width: 5.4, height: 11.6)
-
-    if isOutline {
-        let inner = capsule.insetBy(dx: line / 2, dy: line / 2)
-        let path = NSBezierPath(roundedRect: inner, xRadius: inner.width / 2, yRadius: inner.width / 2)
-        path.lineWidth = line
-        path.stroke()
-    } else {
-        NSBezierPath(roundedRect: capsule, xRadius: 2.7, yRadius: 2.7).fill()
-    }
-}
-
-/// `isPlain` leaves out the arrowheads, which the slash would cut to crumbs.
-private func drawCradle(isPlain: Bool) {
-    guard !isPlain else {
-        let arc = NSBezierPath()
-        arc.move(to: NSPoint(x: centre.x - radius, y: centre.y + 1.4))
-        arc.line(to: NSPoint(x: centre.x - radius, y: centre.y))
-        arc.appendArc(withCenter: centre, radius: radius, startAngle: 180, endAngle: 360)
-        arc.line(to: NSPoint(x: centre.x + radius, y: centre.y + 1.4))
-        strokeRounded(arc)
-        return
-    }
-
-    // Down the left side and along the bottom.
-    let left = NSBezierPath()
-    left.move(to: NSPoint(x: centre.x - radius, y: centre.y + 1.4))
-    left.line(to: NSPoint(x: centre.x - radius, y: centre.y))
-    left.appendArc(withCenter: centre, radius: radius, startAngle: 180, endAngle: 236)
-    strokeRounded(left)
-    fillArrowhead(tip: onCradle(268), heading: -20)
-
-    // Up the right side.
-    let right = NSBezierPath()
-    right.appendArc(withCenter: centre, radius: radius, startAngle: 292, endAngle: 358)
-    strokeRounded(right)
-    fillArrowhead(tip: NSPoint(x: centre.x + radius, y: centre.y + 2.6), heading: 90)
-}
-
-/// A plus, unless the corner has something more pressing to say. A missing mic
-/// comes before a passing choice.
-private func drawCorner(_ mark: GlyphMark, dotted: Bool) {
-    let corner = NSPoint(x: 15.6, y: 14.6)
-
+/// A plus while a mic is being held, unless there is something more pressing to
+/// say. A missing mic comes before a passing choice.
+private func drawCorner(_ mark: GlyphMark, dotted: Bool, at corner: NSPoint) {
     if dotted && mark != .missing {
-        NSBezierPath(ovalIn: NSRect(x: corner.x - 2.4, y: corner.y - 2.4, width: 4.8, height: 4.8)).fill()
+        NSBezierPath(ovalIn: NSRect(x: corner.x - 2.1, y: corner.y - 2.1, width: 4.2, height: 4.2)).fill()
         return
     }
 
-    let arm: CGFloat = mark == .missing ? 1.7 : 2.2
     let cross = NSBezierPath()
 
-    if mark == .missing {
-        cross.move(to: NSPoint(x: corner.x - arm, y: corner.y - arm))
-        cross.line(to: NSPoint(x: corner.x + arm, y: corner.y + arm))
-        cross.move(to: NSPoint(x: corner.x - arm, y: corner.y + arm))
-        cross.line(to: NSPoint(x: corner.x + arm, y: corner.y - arm))
-    } else {
-        cross.move(to: NSPoint(x: corner.x - arm, y: corner.y))
-        cross.line(to: NSPoint(x: corner.x + arm, y: corner.y))
-        cross.move(to: NSPoint(x: corner.x, y: corner.y - arm))
-        cross.line(to: NSPoint(x: corner.x, y: corner.y + arm))
+    switch mark {
+    case .missing:
+        cross.move(to: NSPoint(x: corner.x - 1.6, y: corner.y - 1.6))
+        cross.line(to: NSPoint(x: corner.x + 1.6, y: corner.y + 1.6))
+        cross.move(to: NSPoint(x: corner.x - 1.6, y: corner.y + 1.6))
+        cross.line(to: NSPoint(x: corner.x + 1.6, y: corner.y - 1.6))
+    case .normal:
+        cross.move(to: NSPoint(x: corner.x - 2, y: corner.y))
+        cross.line(to: NSPoint(x: corner.x + 2, y: corner.y))
+        cross.move(to: NSPoint(x: corner.x, y: corner.y - 2))
+        cross.line(to: NSPoint(x: corner.x, y: corner.y + 2))
+    case .idle, .paused:
+        return
     }
 
-    strokeRounded(cross)
+    cross.lineWidth = line
+    cross.lineCapStyle = .round
+    cross.stroke()
 }
 
 private func drawSlash() {
     let slash = NSBezierPath()
-    slash.move(to: NSPoint(x: 1.6, y: 16.2))
-    slash.line(to: NSPoint(x: 15.2, y: 1.4))
+    slash.move(to: NSPoint(x: 1.6, y: 2))
+    slash.line(to: NSPoint(x: Wave.size.width - 1.6, y: 16))
     slash.lineCapStyle = .round
 
-    // Cleared around first, or it would disappear into the capsule.
+    // Cleared around first, or it would disappear into the bars.
     NSGraphicsContext.current?.compositingOperation = .clear
     slash.lineWidth = line + 2.6
     slash.stroke()
     NSGraphicsContext.current?.compositingOperation = .sourceOver
     slash.lineWidth = line
     slash.stroke()
-}
-
-private func onCradle(_ degrees: CGFloat) -> NSPoint {
-    let angle = degrees * .pi / 180
-
-    return NSPoint(x: centre.x + radius * cos(angle), y: centre.y + radius * sin(angle))
-}
-
-private func strokeRounded(_ path: NSBezierPath) {
-    path.lineWidth = line
-    path.lineCapStyle = .round
-    path.stroke()
-}
-
-private func fillArrowhead(tip: NSPoint, heading degrees: CGFloat) {
-    let angle = degrees * .pi / 180
-    let along = NSPoint(x: cos(angle), y: sin(angle))
-    let length: CGFloat = 3
-    let half: CGFloat = 2.3
-    let base = NSPoint(x: tip.x - along.x * length, y: tip.y - along.y * length)
-
-    let head = NSBezierPath()
-    head.move(to: tip)
-    head.line(to: NSPoint(x: base.x - along.y * half, y: base.y + along.x * half))
-    head.line(to: NSPoint(x: base.x + along.y * half, y: base.y - along.x * half))
-    head.close()
-    head.lineJoinStyle = .round
-    head.fill()
 }

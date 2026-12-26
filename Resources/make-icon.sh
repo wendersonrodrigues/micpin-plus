@@ -1,10 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# Regenerates MicPinPlus.icns and icon.png from icon.svg.
+# Regenerates MicPinPlus.icns and icon.png from icon.svg, and the smallest sizes
+# from icon-small.svg, which has fewer bars.
 #
 # Both are committed so a normal build needs no extra step; only run this after
-# editing icon.svg. Needs nothing beyond macOS, which reads SVG natively.
+# editing either of them. Needs nothing beyond macOS, which reads SVG natively.
 
 cd "$(dirname "$0")"
 
@@ -44,12 +45,12 @@ SWIFT
 xcrun swiftc -o "$work/render" "$work/render.swift"
 
 render() {
-    "$work/render" icon.svg "$1" "$SET/$2.png"
+    "$work/render" "${3:-icon.svg}" "$1" "$SET/$2.png"
 }
 
-render 16   icon_16x16
-render 32   icon_16x16@2x
-render 32   icon_32x32
+render 16   icon_16x16      icon-small.svg
+render 32   icon_16x16@2x   icon-small.svg
+render 32   icon_32x32      icon-small.svg
 render 64   icon_32x32@2x
 render 128  icon_128x128
 render 256  icon_128x128@2x

@@ -789,6 +789,75 @@ struct StuckGate {
     }
 }
 
+// MARK: - Trying the mic
+
+/// Whether hearing yourself on this output is safe. Out of a loudspeaker the mic
+/// would pick itself up and howl, and a screen's sound is a loudspeaker.
+func canHearYourself(on output: Output?) -> Bool {
+    guard let output, !output.isInternalSpeaker else {
+        return false
+    }
+
+    switch output.transport {
+    case .bluetooth, .usb, .builtIn: return true
+    case .continuity, .virtual, .other: return false
+    }
+}
+
+/// The level of a mic being tried, from the decibels CoreAudio reports, where 0
+/// is as loud as it gets.
+struct LevelMeter {
+    enum Verdict: Equatable {
+        case silent, low, good, high
+    }
+
+    /// Speech has gaps, so the verdict looks back this far.
+    static let memory: TimeInterval = 2
+
+    /// 0...1, for drawing.
+    private(set) var fill: Double = 0
+    private(set) var verdict = Verdict.silent
+    private var peaks: [(at: Date, value: Double)] = []
+
+    mutating func observe(average: Double, peak: Double, at now: Date) {
+        fill = min(max((average + 54) / 54, 0), 1)
+
+        peaks.removeAll { now.timeIntervalSince($0.at) > Self.memory }
+        peaks.append((now, peak))
+
+        switch peaks.map(\.value).max() ?? -.infinity {
+        case ..<(-45): verdict = .silent
+        case ..<(-24): verdict = .low
+        case ..<(-2): verdict = .good
+        default: verdict = .high
+        }
+    }
+}
+
+// MARK: - Updates
+
+/// "1.10.2" from a release tag such as "plus-v1.10.2"; nil if it is not one.
+func releaseVersion(inTag tag: String) -> String? {
+    tag.range(of: "(?<=^plus-v)[0-9]+(\\.[0-9]+)*$", options: .regularExpression).map { String(tag[$0]) }
+}
+
+/// Compared number by number: 1.10 is newer than 1.9, and 1.2 is 1.2.0.
+func isVersion(_ version: String, newerThan other: String) -> Bool {
+    let left = version.split(separator: ".").map { Int($0) ?? 0 }
+    let right = other.split(separator: ".").map { Int($0) ?? 0 }
+
+    for index in 0..<max(left.count, right.count) {
+        let a = index < left.count ? left[index] : 0
+        let b = index < right.count ? right[index] : 0
+
+        if a != b {
+            return a > b
+        }
+    }
+
+    return false
+}
+
 // MARK: - Bluetooth
 
 /// The device address inside a CoreAudio UID such as "AA-BB-CC-DD-EE-78:output".

@@ -60,8 +60,45 @@ enum L10n {
         t("Usar sempre com \(output)", "Always use with \(output)")
     }
 
-    static func deleteRule(_ output: String) -> String {
-        t("Apagar regra do \(output)", "Delete the rule for \(output)")
+    static func pin(_ output: String) -> String {
+        t("Fixar com \(output)", "Pin to \(output)")
+    }
+
+    static func unpin(_ output: String) -> String {
+        t("Remover do \(output)", "Unpin from \(output)")
+    }
+
+    static func quickSwitchHint(_ shortcut: String?) -> String {
+        quickSwitchSection + (shortcut.map { " (\($0))" } ?? "")
+    }
+
+    // MARK: Trying the mic
+
+    static var tryMic: String { t("Testar: ouvir meu microfone", "Test: hear my microphone") }
+    static var stopTrying: String { t("Parar o teste", "Stop the test") }
+    static var tryNeedsHeadset: String {
+        t("Conecte um fone para se ouvir", "Connect a headset to hear yourself")
+    }
+    static var hearingYourself: String { t("Você está se ouvindo", "You are hearing yourself") }
+    static var tryUsesHeadsetMic: String {
+        t("O teste usa o microfone do fone", "The test is using the headset mic")
+    }
+
+    static func verdict(_ verdict: LevelMeter.Verdict) -> String {
+        switch verdict {
+        case .silent: return t("Fale para testar", "Speak to test")
+        case .low: return t("Baixo", "Low")
+        case .good: return t("Nível bom", "Good level")
+        case .high: return t("Alto demais", "Too loud")
+        }
+    }
+
+    static var microphoneDeniedNotice: String {
+        t("Sem permissão de microfone. Libere o MicPin+ em Ajustes do Sistema, Privacidade e Segurança, Microfone.",
+          "No microphone permission. Allow MicPin+ in System Settings, Privacy & Security, Microphone.")
+    }
+    static var tryFailedNotice: String {
+        t("Não foi possível abrir o microfone para o teste.", "Couldn’t open the microphone for the test.")
     }
 
     static func notConnected(_ name: String) -> String {
@@ -72,8 +109,8 @@ enum L10n {
 
     static func quality(_ quality: SoundQuality) -> String {
         switch quality {
-        case .full: return t("Máximo", "Maximum")
-        case .reduced: return t("Reduzido", "Reduced")
+        case .full: return t("Máxima", "Maximum")
+        case .reduced: return t("Reduzida", "Reduced")
         case .call: return t("Ligação", "Call")
         }
     }
@@ -86,9 +123,10 @@ enum L10n {
     }
 
     static func soundTitle(_ level: SoundQuality) -> String {
-        "\(headsetSound): \(quality(level))"
+        "\(qualityLabel): \(quality(level))"
     }
 
+    static var qualityLabel: String { t("Qualidade", "Quality") }
     static var headsetSound: String { t("Som do fone", "Headset sound") }
 
     static func stuckNotice(_ name: String) -> String {
@@ -137,6 +175,24 @@ enum L10n {
     static var reconnectHint: String {
         t("O macOS pede permissão de Bluetooth ao ligar.",
           "macOS asks for Bluetooth permission when you turn it on.")
+    }
+
+    // MARK: About
+
+    static func version(_ number: String) -> String { t("Versão \(number)", "Version \(number)") }
+    static var checkForUpdates: String { t("Verificar atualização", "Check for updates") }
+    static var checking: String { t("Verificando…", "Checking…") }
+    static var isUpToDate: String { t("Você já tem a versão mais recente", "You have the latest version") }
+    static var checkFailed: String {
+        t("Não foi possível verificar agora", "Couldn’t check right now")
+    }
+    static var download: String { t("Baixar", "Download") }
+    static var projectLabel: String { t("Projeto no GitHub", "Project on GitHub") }
+    static var visit: String { t("Abrir", "Open") }
+    static var licenseLabel: String { t("Licença", "License") }
+
+    static func isAvailable(_ number: String) -> String {
+        t("Versão \(number) disponível", "Version \(number) is available")
     }
 
     static var settingsTitle: String { t("Ajustes do MicPin+", "MicPin+ Settings") }
@@ -231,12 +287,12 @@ enum L10n {
     // MARK: --status
 
     static var statusOutput: String { t("saída atual", "current output") }
-    static var statusSound: String { t("som do fone", "headset sound") }
+    static var statusSound: String { t("qualidade", "quality") }
 
     static func statusSoundValue(_ level: SoundQuality, _ sampleRate: Double, isStuck: Bool) -> String {
         let value = "\(quality(level)) (\(kilohertz(sampleRate)))"
 
-        return isStuck ? value + t(", preso", ", stuck") : value
+        return isStuck ? value + t(", presa", ", stuck") : value
     }
     static var statusInput: String { t("entrada atual", "current input") }
     static var statusRule: String { t("regra aplicada", "applied rule") }

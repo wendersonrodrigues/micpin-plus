@@ -6,7 +6,7 @@
 
 App de barra de menu para macOS que escolhe o microfone certo para o fone que você está usando.
 
-<img src="Resources/screenshot.png" alt="Menu do MicPin+ nos temas claro e escuro: o microfone em uso e o motivo, o volume de entrada e a lista de microfones para o fone" width="600">
+<img src="Resources/screenshot.png" alt="Menu do MicPin+ nos temas claro e escuro: a qualidade do som do fone, o volume de entrada com o botão de teste e a lista de microfones, com um pin no que está fixado" width="600">
 
 ## O que resolve
 
@@ -43,9 +43,14 @@ open "/Applications/MicPin+.app"
 
 ### Permissões
 
-O MicPin+ não pede permissão de microfone nem de acessibilidade, porque nunca abre o microfone e nunca grava: só lê e altera propriedades dos dispositivos de áudio.
+Para escolher o microfone, o MicPin+ não precisa de nenhuma permissão: só lê e altera propriedades dos dispositivos de áudio. Duas funções opcionais pedem uma, na primeira vez que você as usa:
 
-A única permissão possível é a de Bluetooth, e só se você ligar "Reconectar o fone com um clique", que vem desligado. Como o app é assinado localmente (ad-hoc), o macOS pode pedi-la de novo depois de uma atualização.
+- **Microfone**, para [se ouvir no teste](#testar-o-microfone). O microfone só fica aberto durante o teste, e nada é gravado.
+- **Bluetooth**, para "Reconectar o fone com um clique", que vem desligado.
+
+Como o app é assinado localmente (ad-hoc), o macOS pode pedi-las de novo depois de uma atualização.
+
+O app só usa a internet quando você clica em "Verificar atualização" nos Ajustes.
 
 Se o MicPin original estiver aberto, feche-o: os dois disputam a entrada. O MicPin+ avisa e oferece "Encerrar o MicPin original" no menu.
 
@@ -80,22 +85,22 @@ Na primeira execução, a reserva contém só o microfone interno. Ou seja, sem 
 
 Clique no ícone para abrir o menu.
 
-A primeira linha mostra o microfone em uso e o motivo. Abaixo vêm a qualidade do som do fone, o volume de entrada e os microfones conectados. No rodapé, a chave "Ativo" pausa o app inteiro, e os três ícones abrem os Ajustes do MicPin+ (⌘,), abrem os Ajustes de Som e encerram o app (⌘Q).
+No topo ficam a qualidade do som do fone e o volume de entrada, com o botão de teste. Abaixo vêm os microfones conectados: o círculo azul marca o que está em uso, e o roxo, um uso passageiro. No rodapé, a chave "Ativo" pausa o app inteiro, e os três ícones abrem os Ajustes do MicPin+ (⌘,), abrem os Ajustes de Som e encerram o app (⌘Q).
 
 ### Escolher um microfone
 
 Clique em um microfone da lista:
 
-- com um fone (ou qualquer saída que não sejam os alto-falantes internos), ele vira a regra daquela saída;
+- com um fone (ou qualquer saída que não sejam os alto-falantes internos), ele vira a regra daquela saída e ganha um pin;
 - nos alto-falantes internos, ele vai para o topo da reserva. Se estiver marcado como "nunca usar", a marca continua e ele é usado só até desconectar.
 
-"Apagar regra do ..." aparece quando a saída atual tem regra.
+Para apagar a regra, passe o ponteiro sobre o pin, que vira um x, e clique. Pelo teclado, desmarque "Usar sempre com ..." no submenu do microfone.
 
 ### Troca rápida
 
 Alterna entre o microfone automático e um segundo microfone, por exemplo o do próprio fone para levantar no meio de uma chamada. Há três formas:
 
-- clicar na primeira linha do menu;
+- clicar em "Microfone com ...", acima da lista. Com o ponteiro em cima, a linha diz para qual microfone vai, e o botão fica roxo enquanto a troca vale;
 - clicar no ícone com o botão direito, ou com Control;
 - o atalho global, que começa como ⌃⌥M e pode ser trocado ou removido nos Ajustes. Ele precisa ter Control, Option ou Command, ou ser uma tecla F.
 
@@ -116,7 +121,7 @@ Passe o ponteiro sobre um microfone e use o submenu. Pelo teclado, Return abre o
 - **Usar por 1 hora:** o horário de fim conta mesmo com o Mac em repouso ou com o app reiniciado. Se o microfone for desconectado, a escolha fica suspensa e volta se ele reaparecer dentro da hora.
 - **Usar até desconectar:** termina quando o microfone some.
 
-Só uma escolha passageira vale por vez: a mais recente. "Voltar ao automático" aparece no menu enquanto houver uma, com o que falta.
+Só uma escolha passageira vale por vez: a mais recente. "Voltar ao automático" aparece no menu enquanto uma destas duas valer, com o que falta.
 
 ### Reserva e "nunca usar"
 
@@ -128,13 +133,13 @@ Marcar "nunca usar automaticamente" (no submenu ou nos Ajustes) também apaga as
 
 O menu mostra em que qualidade o fone está tocando:
 
-| Barras | Nível | Taxa | O que significa |
+| Onda | Qualidade | Taxa | O que significa |
 |---|---|---|---|
-| três | Máximo | 44,1 kHz ou mais | modo de música |
-| duas | Reduzido | entre 16 e 44,1 kHz | nos AirPods, 24 kHz é o modo de ligação |
-| uma | Ligação | 16 kHz ou menos | modo de ligação dos fones mais antigos |
+| aberta | Máxima | 44,1 kHz ou mais | modo de música |
+| meio fechada | Reduzida | entre 16 e 44,1 kHz | nos AirPods, 24 kHz é o modo de ligação |
+| uma linha | Ligação | 16 kHz ou menos | modo de ligação dos fones mais antigos |
 
-Com um fone Bluetooth, as mesmas barras aparecem ao lado do ícone na barra de menus. Dá para tirá-las nos Ajustes.
+Com um fone Bluetooth, a onda do ícone na barra de menus se fecha do mesmo jeito. Nos Ajustes dá para deixá-la sempre aberta.
 
 Às vezes o fone fica **preso** no modo de ligação sem nenhum app usando o microfone dele, por exemplo depois de o iPhone e o Mac disputarem os AirPods. Trocar o microfone não resolve: é preciso derrubar a conexão Bluetooth. Quando isso dura mais de 5 segundos, o MicPin+ avisa, e a linha da qualidade no menu vira um botão:
 
@@ -149,6 +154,14 @@ O controle do menu ajusta o volume do microfone em uso. O valor é guardado por 
 
 Alguns microfones não permitem ajuste; o menu diz isso no lugar do controle.
 
+### Testar o microfone
+
+O botão de fone ao lado do volume toca no fone o que o microfone em uso está captando, para você se ouvir e acertar o volume. Uma barra mostra o nível ao vivo e diz se está baixo, bom ou alto demais. O teste para com outro clique, ao fechar o menu ou se a saída de som mudar.
+
+- Em fone Bluetooth, você se ouve com um pequeno atraso.
+- Testar o microfone do próprio fone Bluetooth derruba a qualidade do som enquanto o teste durar.
+- O botão fica desativado nos alto-falantes internos e em monitores, para não dar microfonia. O app não sabe distinguir uma caixa de som Bluetooth ou USB de um fone: não teste com uma.
+
 ### Avisos
 
 Um aviso curto aparece sob a barra de menu quando o microfone ou o motivo mudam, sem tirar o foco do que você está fazendo. Ele também aparece quando a troca rápida não tem para onde ir, quando o MicPin original é aberto e quando o app desiste de insistir (veja abaixo). "Mostrar avisos" desliga todos, menos os que respondem a um clique seu e o de som preso, que tem a própria chave.
@@ -157,12 +170,16 @@ Um aviso curto aparece sob a barra de menu quando o microfone ou o motivo mudam,
 
 | Ícone | Significado |
 |---|---|
-| microfone cheio, com um + | mantendo o microfone escolhido |
+| onda com um + | mantendo o microfone escolhido |
 | um ponto no lugar do + | há uma escolha passageira |
 | um x no lugar do + | o microfone desejado não está conectado |
-| microfone cortado | pausado |
-| microfone vazado | nada escolhido, vale o macOS |
-| barras ao lado | qualidade do som do fone Bluetooth |
+| só a onda | nada escolhido, vale o macOS |
+| onda cortada | pausado |
+| onda mais fechada | qualidade menor no fone Bluetooth |
+
+### Atualizar
+
+O topo dos Ajustes mostra a versão, a licença e o endereço do projeto. "Verificar atualização" consulta a última versão publicada aqui e, se houver uma mais nova, o botão vira "Baixar" e abre a página dela. A instalação é a mesma da primeira vez: arraste o app novo para Aplicativos, no lugar do antigo.
 
 ### Idioma
 
@@ -259,7 +276,9 @@ O `build.sh` só substitui uma versão anterior do próprio MicPin+, e encerra e
 | `Sources/Audio.swift` | leitura e escrita no CoreAudio |
 | `Sources/App.swift` | o controlador: eventos, temporizadores, ações |
 | `Sources/Menu.swift`, `Settings.swift`, `Notice.swift` | interface |
-| `Sources/Glyph.swift` | desenho do ícone da barra e das barras de qualidade |
+| `Sources/Glyph.swift` | desenho da onda, no ícone da barra e na qualidade |
+| `Sources/MicTest.swift` | teste do microfone, o único lugar que abre um |
+| `Sources/Project.swift` | endereços do projeto e verificação de atualização |
 | `Sources/Bluetooth.swift` | reconexão do fone, só quando ligada nos Ajustes |
 | `Sources/HotKey.swift` | atalho global |
 | `Sources/Preferences.swift`, `Strings.swift` | preferências e textos |
@@ -273,7 +292,7 @@ Para desenhar o menu, os Ajustes, os avisos e os ícones em PNG, com dispositivo
 cp /tmp/micpinplus/screenshot.png Resources/screenshot.png   # atualiza a imagem deste README
 ```
 
-O ícone vem de `Resources/icon.svg`; depois de editar, rode `Resources/make-icon.sh`.
+O ícone vem de `Resources/icon.svg` e, em 16 e 32 pixels, de `Resources/icon-small.svg`, que tem menos barras. Depois de editar, rode `Resources/make-icon.sh`.
 
 ## Créditos
 

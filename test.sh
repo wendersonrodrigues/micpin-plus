@@ -28,6 +28,7 @@ if [[ ${1:-} == render ]]; then
     xcrun swiftc -parse-as-library -o "$out/render" "${app[@]}" Tests/render.swift
     "$out/render" "$dir"
 else
-    xcrun swiftc -o "$out/tests" Sources/Decision.swift Sources/Strings.swift Tests/main.swift
+    xcrun swiftc -o "$out/tests" Sources/Decision.swift Sources/Strings.swift \
+        Sources/Project.swift Tests/main.swift
     "$out/tests"
 fi

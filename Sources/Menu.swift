@@ -18,6 +18,45 @@ struct MenuModel {
     /// Whether the user has allowed reconnecting with a click.
     var reconnects = false
     var isReconnecting = false
+    /// Set while the mic is being tried.
+    var test: LevelFeed?
+    /// The quick switch that has just been clicked, while its icon turns.
+    var turn: Turn?
+
+    /// Everything that shows, so an open menu is redone only for a reason. The
+    /// pause is left out: the switch shows it by itself.
+    var signature: [String] {
+        var parts = devices.map { "\($0.uid) \($0.name) \(state.isBlocked($0.mic))" }
+        parts.append(state.currentMicUID ?? "-")
+        parts.append(state.output?.uid ?? "-")
+        parts.append(state.rule?.mic.uid ?? "-")
+        parts.append(state.override.map { "\($0.kind) \($0.mic.uid)" } ?? "-")
+        parts.append(decide(state).mic?.uid ?? "-")
+        parts.append(sound.map { "\($0.sampleRate) \($0.isHeadsetMicInUse)" } ?? "-")
+        parts.append("\(isStuck) \(isReconnecting) \(isOriginalRunning) \(test != nil)")
+
+        return parts
+    }
+}
+
+/// One turn of the quick switch icon. Kept by start time, so a menu redone
+/// halfway picks it up where it was.
+struct Turn {
+    static let duration: TimeInterval = 0.5
+
+    var start: Date
+    var isBack: Bool
+
+    /// Degrees still to go; nil once done.
+    func angle(at now: Date) -> CGFloat? {
+        let progress = now.timeIntervalSince(start) / Self.duration
+
+        guard (0..<1).contains(progress) else {
+            return nil
+        }
+
+        return CGFloat(360 * pow(1 - progress, 3)) * (isBack ? -1 : 1)
+    }
 }
 
 struct MenuActions {
@@ -28,6 +67,7 @@ struct MenuActions {
     var useUntilDisconnect: (Mic) -> Void = { _ in }
     var setListState: (MicListState, Mic) -> Void = { _, _ in }
     var deleteRule: (Output) -> Void = { _ in }
+    var toggleTest: () -> Void = {}
     var quitOriginal: () -> Void = {}
     var setEnabled: (Bool) -> Void = { _ in }
     var openSettings: () -> Void = {}
@@ -69,62 +109,63 @@ func menuItems(_ model: MenuModel, _ actions: MenuActions) -> [NSMenuItem] {
     }
 
     // Widest row decides the menu width, so every custom view agrees.
-    var labels = model.devices.map(\.name) + [absent].compactMap { $0 }
-    labels += headset.map { [L10n.deleteRule($0.name)] } ?? []
-    labels += model.isOriginalRunning ? [L10n.quitOriginal] : []
+    let labels = model.devices.map(\.name) + [absent].compactMap { $0 }
+        + (model.isOriginalRunning ? [L10n.quitOriginal] : [])
 
-    let quick = QuickRow(state)
     let quality = QualityRow(model)
-    let width = max(Style.menuWidth(labels), quick.width(shortcut: model.shortcut), quality?.width ?? 0)
+    let width = max(Style.menuWidth(labels, hasPins: headset != nil), quality?.width ?? 0)
 
     // The mic being held; while paused, the one that would be.
     let active = (state.isPaused ? automatic(state) : decide(state)).mic ?? state.currentMic
+    let isPassing = !state.isPaused && state.overrideMic != nil
 
-    let quickItem = ClosureItem(quick.accessibilityLabel, run: actions.quickSwitch)
-    quickItem.isEnabled = quick.isEnabled
-    quickItem.view = QuickSwitchRowView(quick, shortcut: model.shortcut, width: width)
-
-    var items: [NSMenuItem] = [quickItem]
+    var items: [NSMenuItem] = []
 
     if let quality {
         items.append(qualityItem(quality, width: width,
                                  run: model.reconnects ? actions.reconnect : actions.openBluetoothSettings))
     }
 
-    if let override = state.override {
+    // A quick switch is undone where it was made.
+    if let override = state.override, override.kind != .quick {
         items.append(actionItem(L10n.returnToAutomatic, width: width,
                                 shortcut: L10n.remaining(override.kind, now: state.now),
                                 run: actions.returnToAutomatic))
     }
 
     if let current = state.currentMic {
-        items.append(volumeItem(current, volume: model.volume, width: width, actions: actions))
+        items.append(volumeItem(current, model, width: width, actions: actions))
+    }
+
+    if let test = model.test {
+        items.append(viewItem(MeterRowView(test, width: width)))
     }
 
     items.append(.separator())
-    items.append(viewItem(SectionHeaderView(title: header, width: width)))
+
+    let quick = QuickRow(state, header: header)
+    let quickItem = ClosureItem(quick.accessibilityLabel, run: actions.quickSwitch)
+    quickItem.isEnabled = quick.isEnabled
+    quickItem.view = QuickSwitchRowView(quick, shortcut: model.shortcut, turn: model.turn, width: width)
+    items.append(quickItem)
 
     for device in model.devices {
-        items.append(deviceItem(device, isActive: device.uid == active?.uid, state: state,
-                                width: width, actions: actions))
+        let use = device.uid != active?.uid ? DeviceRowView.Use.none : isPassing ? .passing : .active
+        items.append(deviceItem(device, use: use, state: state, width: width, actions: actions))
     }
 
     if model.devices.isEmpty {
         items.append(viewItem(SectionHeaderView(title: L10n.noInputDevices, width: width)))
     }
 
-    if let absent {
+    if let absent, let headset {
         let item = ClosureItem(absent) {}
         item.isEnabled = false
-        item.view = DeviceRowView(title: absent, symbolName: "mic", isActive: false,
-                                  isAvailable: false, hasSubmenu: false, width: width)
+        // Still pinned, and this is where it can be let go.
+        let pin = PinButtonView(isPinned: true, label: L10n.unpin(headset.name)) { actions.deleteRule(headset) }
+        item.view = DeviceRowView(title: absent, symbolName: "mic", use: .none, isAvailable: false,
+                                  hasSubmenu: false, pin: pin, width: width)
         items.append(item)
-    }
-
-    if let headset, state.rule != nil {
-        items.append(actionItem(L10n.deleteRule(headset.name), width: width) {
-            actions.deleteRule(headset)
-        })
     }
 
     if model.isOriginalRunning {
@@ -135,6 +176,11 @@ func menuItems(_ model: MenuModel, _ actions: MenuActions) -> [NSMenuItem] {
     items.append(.separator())
 
     items += footerItems(isOn: !state.isPaused, width: width, actions: actions)
+
+    // A view hides its item's title, but the menu still makes room for it.
+    for item in items where item.view != nil && Style.textWidth(item.title) + 60 > width {
+        item.title = ""
+    }
 
     return items
 }
@@ -182,14 +228,15 @@ private func viewItem(_ view: NSView) -> NSMenuItem {
     return item
 }
 
-private func volumeItem(_ mic: Mic, volume: Float?, width: CGFloat, actions: MenuActions) -> NSMenuItem {
-    guard let volume else {
-        return viewItem(SectionHeaderView(title: L10n.volumeUnsupported, width: width,
-                                          font: Style.subtitleFont))
-    }
+private func volumeItem(_ mic: Mic, _ model: MenuModel, width: CGFloat, actions: MenuActions) -> NSMenuItem {
+    let canTry = canHearYourself(on: model.state.output)
+    let isTrying = model.test != nil
+    let label = isTrying ? L10n.stopTrying : canTry ? L10n.tryMic : L10n.tryNeedsHeadset
+    let test = DiscButtonView(symbolName: isTrying ? "stop.fill" : "headphones", label: label, isOn: isTrying,
+                              isEnabled: canTry, run: actions.toggleTest)
 
     let item = NSMenuItem()
-    item.view = VolumeRowView(volume: volume, width: width) { actions.setVolume($0, mic) }
+    item.view = VolumeRowView(volume: model.volume, button: test, width: width) { actions.setVolume($0, mic) }
 
     return item
 }
@@ -202,19 +249,35 @@ private func actionItem(_ title: String, width: CGFloat, shortcut: String? = nil
     return item
 }
 
-private func deviceItem(_ device: AudioDevice, isActive: Bool, state: State, width: CGFloat,
+private func deviceItem(_ device: AudioDevice, use: DeviceRowView.Use, state: State, width: CGFloat,
                         actions: MenuActions) -> NSMenuItem {
     let mic = device.mic
+    let headset = state.output.flatMap { $0.isInternalSpeaker ? nil : $0 }
+    let isPinned = state.rule?.mic.resolve(in: state.mics)?.uid == mic.uid
+
+    let togglePin = {
+        if let headset, isPinned {
+            actions.deleteRule(headset)
+        } else {
+            actions.choose(mic)
+        }
+    }
+    let pin = headset.map {
+        PinButtonView(isPinned: isPinned, label: isPinned ? L10n.unpin($0.name) : L10n.pin($0.name),
+                      run: togglePin)
+    }
+
     let item = ClosureItem(device.name) { actions.choose(mic) }
-    item.view = DeviceRowView(title: device.name, symbolName: device.symbolName, isActive: isActive,
-                              isAvailable: true, hasSubmenu: true, width: width)
+    item.view = DeviceRowView(title: device.name, symbolName: device.symbolName, use: use,
+                              isAvailable: true, hasSubmenu: true, pin: pin, width: width)
 
     let submenu = NSMenu()
     submenu.autoenablesItems = false
 
-    let headset = state.output.flatMap { $0.isInternalSpeaker ? nil : $0 }
-    let use = headset.map { L10n.alwaysUseWith($0.name) } ?? L10n.useAsPreferred
-    submenu.addItem(ClosureItem(use) { actions.choose(mic) })
+    // The keyboard's way to the pin.
+    let always = ClosureItem(headset.map { L10n.alwaysUseWith($0.name) } ?? L10n.useAsPreferred, run: togglePin)
+    always.state = isPinned ? .on : .off
+    submenu.addItem(always)
     submenu.addItem(ClosureItem(L10n.useForHour) { actions.useForHour(mic) })
     submenu.addItem(ClosureItem(L10n.useUntilDisconnect) { actions.useUntilDisconnect(mic) })
     submenu.addItem(.separator())
@@ -233,41 +296,39 @@ private func deviceItem(_ device: AudioDevice, isActive: Bool, state: State, wid
     return item
 }
 
-/// What the quick-switch row says, at rest and when pointed at.
+/// The heading of the mic list, which says what the quick switch would do when
+/// pointed at.
 struct QuickRow {
     let title: String
-    let subtitle: String
     /// Shown in place of the title on hover or keyboard highlight.
     let action: String?
     let isEnabled: Bool
+    /// Whether clicking undoes a passing choice rather than making one.
+    let isOn: Bool
+    private let current: String
 
-    init(_ state: State) {
+    init(_ state: State, header: String) {
         let target = quickSwitchTarget(state)
 
-        title = state.currentMic?.name ?? L10n.unknownMic
-        subtitle = L10n.reason(decide(state).reason)
+        title = header
         isEnabled = target != nil
+        current = L10n.currently(state.currentMic?.name ?? L10n.unknownMic, L10n.reason(decide(state).reason))
 
         switch target {
         case .switchTo(let mic):
             action = L10n.switchTo(mic.name)
+            isOn = false
         case .backTo(let mic):
             action = mic.map { L10n.backTo($0.name) } ?? L10n.returnToAutomatic
+            isOn = true
         case nil:
             action = state.isPaused ? nil : L10n.noOtherMic
+            isOn = false
         }
     }
 
     var accessibilityLabel: String {
-        [action, L10n.currently(title, subtitle)].compactMap { $0 }.joined(separator: ". ")
-    }
-
-    func width(shortcut: String?) -> CGFloat {
-        let titles = [title, action].compactMap { $0 }.map { Style.textWidth($0) }.max() ?? 0
-        let subtitle = Style.textWidth(self.subtitle, font: Style.subtitleFont)
-        let trailing = shortcut.map { Style.textWidth($0) + Style.gap } ?? 0
-
-        return Style.badgedWidth(max(titles, subtitle) + trailing)
+        [action, current].compactMap { $0 }.joined(separator: ". ")
     }
 }
 
@@ -298,7 +359,12 @@ struct QualityRow {
         title = L10n.soundTitle(quality)
         rate = L10n.kilohertz(sound.sampleRate)
 
-        if model.isStuck {
+        let isTryingHeadsetMic = model.test != nil && model.state.currentMicUID != nil
+            && model.state.output.flatMap { pairedMic(for: $0, in: model.state.mics) }?.uid == model.state.currentMicUID
+
+        if isTryingHeadsetMic, quality != .full {
+            subtitle = L10n.tryUsesHeadsetMic
+        } else if model.isStuck {
             subtitle = L10n.stuckSubtitle
             action = model.reconnects ? L10n.reconnect : L10n.openBluetoothSettings
         } else if quality != .full, sound.isHeadsetMicInUse, model.state.output?.isBluetoothHeadset == true {
@@ -322,9 +388,17 @@ struct QualityRow {
 
 // MARK: - Status icon
 
-/// The quality belongs to the icon only for a Bluetooth headset, and only if
-/// wanted there.
-func statusImage(_ state: State, sound: Sound?, showsQuality: Bool) -> NSImage {
+/// How open the wave is. Closing it is for a Bluetooth headset, and only if
+/// wanted there; anything else has no quality to show.
+func statusOpenness(_ state: State, sound: Sound?, showsQuality: Bool) -> CGFloat {
+    guard showsQuality, state.output?.isBluetoothHeadset == true, let quality = sound?.quality else {
+        return 1
+    }
+
+    return quality.openness
+}
+
+func statusImage(_ state: State, openness: CGFloat) -> NSImage {
     let mark: GlyphMark
 
     if state.isPaused {
@@ -337,12 +411,13 @@ func statusImage(_ state: State, sound: Sound?, showsQuality: Bool) -> NSImage {
         mark = .normal
     }
 
-    let isHeadset = state.output?.isBluetoothHeadset == true
-    let quality = showsQuality && isHeadset ? sound?.quality : nil
-    let image = statusGlyph(mark, dotted: !state.isPaused && state.overrideMic != nil, quality: quality)
-    image.accessibilityDescription = quality.map { "MicPin+, \(L10n.soundTitle($0))" } ?? "MicPin+"
+    return statusGlyph(mark, dotted: !state.isPaused && state.overrideMic != nil, openness: openness)
+}
 
-    return image
+func statusLabel(_ state: State, sound: Sound?) -> String {
+    let quality = state.output?.isBluetoothHeadset == true ? sound?.quality : nil
+
+    return quality.map { "MicPin+, \(L10n.soundTitle($0))" } ?? "MicPin+"
 }
 
 // MARK: - Menu row views
@@ -363,6 +438,8 @@ enum Style {
     static let highlightInset: CGFloat = 6
     static let gap: CGFloat = 9
     static let chevron: CGFloat = 18
+    static let disc: CGFloat = 26
+    static let quickSwitchHeight: CGFloat = 32
     static let cornerRadius: CGFloat = 8
     static let minWidth: CGFloat = 270
     static let maxWidth: CGFloat = 340
@@ -388,15 +465,23 @@ enum Style {
             : NSColor.black.withAlphaComponent(0.08)
     }
 
+    /// A passing choice, against the accent colour of a lasting one. Not green,
+    /// orange or red, which already speak of quality.
+    static let passing = NSColor(name: "MicPinPlusPassing") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.75, green: 0.36, blue: 0.95, alpha: 1)
+            : NSColor(srgbRed: 0.64, green: 0.23, blue: 0.85, alpha: 1)
+    }
+
     static func textWidth(_ text: String, font: NSFont = Style.font) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
     /// Room for the widest label beside a badge, within limits: longer device
     /// names are truncated rather than stretching the menu.
-    static func menuWidth(_ labels: [String]) -> CGFloat {
+    static func menuWidth(_ labels: [String], hasPins: Bool) -> CGFloat {
         let widest = labels.map { textWidth($0) }.max() ?? 0
-        let needed = inset + badge + gap + widest + chevron + inset
+        let needed = inset + badge + gap + widest + (hasPins ? disc : 0) + chevron + inset
 
         return min(maxWidth, max(minWidth, needed))
     }
@@ -421,17 +506,29 @@ class HighlightingRowView: NSView {
     // .inVisibleRect keeps the area in sync with bounds by itself. Installing it
     // on move-to-window matters: updateTrackingAreas() is never called for a
     // view whose frame is set manually, which leaves rows that never light up.
+    //
+    // A turn later, once the menu has placed its rows: one that is redone under
+    // a still pointer gets no mouseEntered and has to look for itself.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
 
-        guard trackingAreas.isEmpty else {
+        afterThisEvent { [weak self] in self?.startTracking() }
+    }
+
+    private func startTracking() {
+        guard let window, trackingAreas.isEmpty else {
             return
         }
 
-        addTrackingArea(NSTrackingArea(rect: .zero,
-                                       options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self,
-                                       userInfo: nil))
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+
+        if bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+            options.insert(.assumeInside)
+            isHovered = true
+            needsDisplay = true
+        }
+
+        addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil))
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -474,6 +571,15 @@ class HighlightingRowView: NSView {
         // Fire after the menu has torn down, matching normal item behaviour.
         DispatchQueue.main.async(execute: item.run)
     }
+
+    /// Runs the item and leaves the menu open, so the result can be seen in it.
+    func activateInPlace() {
+        guard isEnabledRow, let item = enclosingMenuItem as? ClosureItem else {
+            return
+        }
+
+        afterThisEvent(item.run)
+    }
 }
 
 /// Draws one line, vertically centred on `midY`, truncated at `maxWidth`.
@@ -493,7 +599,8 @@ func drawLabel(_ title: String, x: CGFloat, midY: CGFloat, maxWidth: CGFloat,
 }
 
 /// A symbol in one colour, centred on a point.
-func drawSymbol(_ name: String, at centre: NSPoint, size pointSize: CGFloat, colour: NSColor) {
+func drawSymbol(_ name: String, at centre: NSPoint, size pointSize: CGFloat, colour: NSColor,
+                turnedBy degrees: CGFloat = 0) {
     // paletteColors, not colour.set() — a template image drawn directly
     // ignores the current fill colour and comes out black.
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
@@ -510,8 +617,14 @@ func drawSymbol(_ name: String, at centre: NSPoint, size pointSize: CGFloat, col
     }
 
     let size = symbol.size
-    symbol.draw(in: NSRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2,
-                           width: size.width, height: size.height))
+
+    NSGraphicsContext.saveGraphicsState()
+    let transform = NSAffineTransform()
+    transform.translateX(by: centre.x, yBy: centre.y)
+    transform.rotate(byDegrees: degrees)
+    transform.concat()
+    symbol.draw(in: NSRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
+    NSGraphicsContext.restoreGraphicsState()
 }
 
 final class SectionHeaderView: NSView {
@@ -538,17 +651,25 @@ final class SectionHeaderView: NSView {
 }
 
 final class DeviceRowView: HighlightingRowView {
+    enum Use {
+        case none, active
+        /// In use for now, by a passing choice.
+        case passing
+    }
+
     private let title: String
     private let symbolName: String
-    private let isActive: Bool
+    private let use: Use
     private let hasSubmenu: Bool
+    let pin: PinButtonView?
 
-    init(title: String, symbolName: String, isActive: Bool, isAvailable: Bool, hasSubmenu: Bool,
-         width: CGFloat) {
+    init(title: String, symbolName: String, use: Use, isAvailable: Bool, hasSubmenu: Bool,
+         pin: PinButtonView?, width: CGFloat) {
         self.title = title
         self.symbolName = symbolName
-        self.isActive = isActive
+        self.use = use
         self.hasSubmenu = hasSubmenu
+        self.pin = pin
 
         // Must be the menu-wide width, not this row's own text width, or the
         // highlight stops short of the edge and every row is a different size.
@@ -556,10 +677,16 @@ final class DeviceRowView: HighlightingRowView {
         isEnabledRow = isAvailable
         toolTip = title
 
+        if let pin {
+            pin.setFrameOrigin(NSPoint(x: width - Style.inset - Style.chevron - pin.frame.width + 2,
+                                       y: (bounds.height - pin.frame.height) / 2))
+            addSubview(pin)
+        }
+
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(title)
-        setAccessibilityValue(isActive ? L10n.inUse : L10n.notInUse)
+        setAccessibilityValue(use == .none ? L10n.notInUse : L10n.inUse)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -570,22 +697,32 @@ final class DeviceRowView: HighlightingRowView {
         let badgeRect = NSRect(x: Style.inset, y: (bounds.height - Style.badge) / 2,
                                width: Style.badge, height: Style.badge)
 
-        // Filled accent badge marks the active device, as the Sound panel does.
-        // The hover wash is grey, so these need no inverted variant.
-        (isActive ? NSColor.controlAccentColor : NSColor.quaternaryLabelColor).setFill()
+        // A filled badge marks the active device, as the Sound panel does. The
+        // hover wash is grey, so these need no inverted variant.
+        switch use {
+        case .none: NSColor.quaternaryLabelColor.setFill()
+        case .active: NSColor.controlAccentColor.setFill()
+        case .passing: Style.passing.setFill()
+        }
+
         NSBezierPath(ovalIn: badgeRect).fill()
         drawSymbol(symbolName, at: NSPoint(x: badgeRect.midX, y: badgeRect.midY), size: 11,
-                   colour: isActive ? .white : .secondaryLabelColor)
+                   colour: use == .none ? .secondaryLabelColor : .white)
 
         let x = badgeRect.maxX + Style.gap
-        let trailing = Style.inset + (hasSubmenu ? Style.chevron : 0)
-        drawLabel(title, x: x, midY: bounds.midY, maxWidth: bounds.width - x - trailing,
+        let end = pin?.frame.minX ?? bounds.width - Style.inset - (hasSubmenu ? Style.chevron : 0)
+        drawLabel(title, x: x, midY: bounds.midY, maxWidth: end - x,
                   colour: isEnabledRow ? .labelColor : .disabledControlTextColor)
 
         if hasSubmenu {
             drawSymbol("chevron.right", at: NSPoint(x: bounds.width - Style.inset - 4, y: bounds.midY),
                        size: 10, colour: .secondaryLabelColor)
         }
+    }
+
+    // The pin of a mic that is not pinned only shows while its row is lit.
+    override var needsDisplay: Bool {
+        didSet { pin?.needsDisplay = true }
     }
 
     // The chevron only opens the submenu; choosing is the rest of the row.
@@ -596,21 +733,22 @@ final class DeviceRowView: HighlightingRowView {
             return
         }
 
-        activate()
+        activateInPlace()
     }
 }
 
-/// The mic in use and why, which becomes the swap action when pointed at.
+/// The heading of the mic list and, on its right, the quick switch.
 final class QuickSwitchRowView: HighlightingRowView {
     private let row: QuickRow
-    private let shortcut: String?
+    private let turn: Turn?
+    private var timer: Timer?
 
-    init(_ row: QuickRow, shortcut: String?, width: CGFloat) {
+    init(_ row: QuickRow, shortcut: String?, turn: Turn?, width: CGFloat) {
         self.row = row
-        self.shortcut = shortcut
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.quickRowHeight))
+        self.turn = turn
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.quickSwitchHeight))
         isEnabledRow = row.isEnabled
-        toolTip = row.title
+        toolTip = L10n.quickSwitchHint(shortcut)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
@@ -620,36 +758,61 @@ final class QuickSwitchRowView: HighlightingRowView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+
+        timer?.invalidate()
+        timer = nil
+
+        guard window != nil, turn?.angle(at: Date()) != nil else {
+            return
+        }
+
+        // .common, or it would stand still while the menu is open.
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
+            self?.needsDisplay = true
+
+            if self?.turn?.angle(at: Date()) == nil {
+                timer.invalidate()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let badge = NSRect(x: Style.inset, y: (bounds.height - Style.quickBadge) / 2,
-                           width: Style.quickBadge, height: Style.quickBadge)
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(ovalIn: badge).fill()
-        drawSymbol("arrow.left.arrow.right", at: NSPoint(x: badge.midX, y: badge.midY), size: 12,
-                   colour: row.isEnabled ? .labelColor : .tertiaryLabelColor)
-
         // A row with nothing to offer still explains itself under the pointer.
         let isPointedAt = looksPointedAt || isHovered || isHighlightedRow
-        let title = isPointedAt ? row.action ?? row.title : row.title
+        let disc = NSRect(x: bounds.width - Style.inset - Style.disc + 5, y: (bounds.height - Style.disc) / 2,
+                          width: Style.disc, height: Style.disc)
 
-        let x = badge.maxX + Style.gap
-        let shortcutWidth = shortcut.map { Style.textWidth($0) } ?? 0
-        let trailing = Style.inset + (shortcut == nil ? 0 : shortcutWidth + Style.gap)
+        drawLabel(isPointedAt ? row.action ?? row.title : row.title, x: Style.inset, midY: bounds.midY,
+                  maxWidth: disc.minX - Style.gap - Style.inset,
+                  colour: isPointedAt ? .labelColor : .secondaryLabelColor,
+                  font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold))
 
-        drawLabel(title, x: x, midY: bounds.midY + 8, maxWidth: bounds.width - x - trailing, colour: .labelColor)
-        drawLabel(row.subtitle, x: x, midY: bounds.midY - 9, maxWidth: bounds.width - x - trailing,
-                  colour: .secondaryLabelColor, font: Style.subtitleFont)
+        let isLit = isPointedAt && row.isEnabled
+        let fill: NSColor = row.isOn ? Style.passing
+            : isLit ? Style.passing.withAlphaComponent(0.2) : .quaternaryLabelColor
+        fill.setFill()
+        NSBezierPath(ovalIn: disc).fill()
 
-        if let shortcut {
-            drawLabel(shortcut, x: bounds.width - Style.inset - shortcutWidth, midY: bounds.midY,
-                      maxWidth: shortcutWidth, colour: .secondaryLabelColor)
-        }
+        let angle = turn?.angle(at: Date())
+        let isReturn = row.isOn && isLit && angle == nil
+        let colour: NSColor = !row.isEnabled ? .tertiaryLabelColor
+            : row.isOn ? .white : isLit ? Style.passing : .labelColor
+        drawSymbol(isReturn ? "arrow.uturn.backward" : "arrow.left.arrow.right",
+                   at: NSPoint(x: disc.midX, y: disc.midY), size: 11, colour: colour, turnedBy: angle ?? 0)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        activateInPlace()
     }
 }
 
-/// The headset's sound quality: bars, the word for it and the rate. Clickable
+/// The headset's sound quality: the wave, the word for it and the rate. Clickable
 /// only when stuck.
 final class QualityRowView: HighlightingRowView {
     private let row: QualityRow
@@ -676,7 +839,8 @@ final class QualityRowView: HighlightingRowView {
         NSBezierPath(ovalIn: badge).fill()
 
         if let quality = row.quality {
-            drawQualityBars(quality, in: badge.insetBy(dx: 7, dy: 8), colour: quality.colour)
+            drawWave(centredOn: NSPoint(x: badge.midX, y: badge.midY), openness: quality.openness,
+                     colour: quality.colour)
         } else {
             drawSymbol("arrow.triangle.2.circlepath", at: NSPoint(x: badge.midX, y: badge.midY), size: 12,
                        colour: .secondaryLabelColor)
@@ -704,7 +868,7 @@ final class QualityRowView: HighlightingRowView {
     }
 }
 
-// Never the only signal: the words are always beside the bars.
+// Never the only signal: the words are always beside the wave.
 private extension SoundQuality {
     var colour: NSColor {
         switch self {
@@ -748,16 +912,31 @@ final class ActionRowView: HighlightingRowView {
     }
 }
 
-/// The input volume of the mic in use. Dragging keeps the menu open.
+/// The input volume of the mic in use, and the button to try it. Dragging keeps
+/// the menu open.
 final class VolumeRowView: NSView {
     private let onChange: (Float) -> Void
     private let slider = NSSlider()
+    private let hasVolume: Bool
+    let button: DiscButtonView
 
-    init(volume: Float, width: CGFloat, onChange: @escaping (Float) -> Void) {
+    private var textX: CGFloat { Style.inset + Style.quickBadge + Style.gap }
+
+    /// Without a volume, the row says that it cannot be changed.
+    init(volume: Float?, button: DiscButtonView, width: CGFloat, onChange: @escaping (Float) -> Void) {
         self.onChange = onChange
+        self.button = button
+        hasVolume = volume != nil
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Style.rowHeight))
 
-        let x = Style.inset + Style.quickBadge + Style.gap
+        button.setFrameOrigin(NSPoint(x: width - Style.inset - Style.disc + 5,
+                                      y: (bounds.height - Style.disc) / 2))
+        addSubview(button)
+
+        guard let volume else {
+            return
+        }
+
         slider.minValue = 0
         slider.maxValue = 1
         slider.doubleValue = Double(volume)
@@ -765,7 +944,8 @@ final class VolumeRowView: NSView {
         slider.controlSize = .small
         slider.target = self
         slider.action = #selector(moved)
-        slider.frame = NSRect(x: x, y: (bounds.height - 20) / 2, width: width - x - Style.inset, height: 20)
+        slider.frame = NSRect(x: textX, y: (bounds.height - 20) / 2,
+                              width: button.frame.minX - Style.gap - textX, height: 20)
         slider.setAccessibilityLabel(L10n.inputVolume)
         addSubview(slider)
         describe()
@@ -776,6 +956,12 @@ final class VolumeRowView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         drawSymbol("mic.fill", at: NSPoint(x: Style.inset + Style.quickBadge / 2, y: bounds.midY), size: 13,
                    colour: .secondaryLabelColor)
+
+        if !hasVolume {
+            drawLabel(L10n.volumeUnsupported, x: textX, midY: bounds.midY,
+                      maxWidth: button.frame.minX - Style.gap - textX, colour: .secondaryLabelColor,
+                      font: Style.subtitleFont)
+        }
     }
 
     private func describe() {
@@ -787,6 +973,52 @@ final class VolumeRowView: NSView {
     @objc private func moved() {
         describe()
         onChange(slider.floatValue)
+    }
+}
+
+/// The level of the mic while it is being tried.
+final class MeterRowView: NSView {
+    private static let cells = 24
+    private let feed: LevelFeed
+
+    init(_ feed: LevelFeed, width: CGFloat) {
+        self.feed = feed
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 32))
+        feed.changed = { [weak self] in self?.show() }
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        show()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func show() {
+        setAccessibilityLabel("\(L10n.hearingYourself). \(L10n.verdict(feed.meter.verdict))")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let x = Style.inset + Style.quickBadge + Style.gap
+        let width = bounds.width - Style.inset - x
+        let gap: CGFloat = 2
+        let cell = (width - gap * CGFloat(Self.cells - 1)) / CGFloat(Self.cells)
+
+        for index in 0..<Self.cells {
+            let isLit = Double(index) / Double(Self.cells) < feed.meter.fill
+            let colour: NSColor = !isLit ? .quaternaryLabelColor
+                : index < 17 ? .systemGreen : index < 21 ? .systemOrange : .systemRed
+            colour.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x + CGFloat(index) * (cell + gap), y: bounds.height - 9,
+                                             width: cell, height: 6), xRadius: 2, yRadius: 2).fill()
+        }
+
+        let verdict = L10n.verdict(feed.meter.verdict)
+        let verdictWidth = Style.textWidth(verdict, font: Style.subtitleFont)
+        drawLabel(L10n.hearingYourself, x: x, midY: 12, maxWidth: width - verdictWidth - Style.gap,
+                  colour: .secondaryLabelColor, font: Style.subtitleFont)
+        drawLabel(verdict, x: x + width - verdictWidth, midY: 12, maxWidth: verdictWidth,
+                  colour: .secondaryLabelColor, font: Style.subtitleFont)
     }
 }
 
@@ -914,5 +1146,101 @@ final class IconButtonView: HighlightingRowView {
     override func accessibilityPerformPress() -> Bool {
         activate()
         return true
+    }
+}
+
+/// Runs once the current event is dealt with, also while a menu is open. Not the
+/// main queue: it stands still if the menu was opened from one of its blocks.
+func afterThisEvent(_ run: @escaping () -> Void) {
+    RunLoop.main.perform(inModes: [.common], block: run)
+}
+
+/// A button inside a row whose result shows in the menu, so it stays open.
+class InPlaceButtonView: HighlightingRowView {
+    private let run: () -> Void
+
+    init(label: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(frame: NSRect(x: 0, y: 0, width: Style.disc, height: Style.disc))
+        toolTip = label
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var washRect: NSRect { bounds }
+
+    // The menu item's highlight belongs to the whole row, not to one button.
+    override var isHighlightedRow: Bool { isEnabledRow && (looksPointedAt || isHovered) }
+
+    override func activate() {
+        guard isEnabledRow else {
+            return
+        }
+
+        afterThisEvent(run)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        activate()
+        return isEnabledRow
+    }
+}
+
+/// Pins the mic to the headset in use. The pin of the mic that has it turns into
+/// an x under the pointer; the others only show theirs while their row is lit.
+final class PinButtonView: InPlaceButtonView {
+    private let isPinned: Bool
+
+    init(isPinned: Bool, label: String, run: @escaping () -> Void) {
+        self.isPinned = isPinned
+        super.init(label: label, run: run)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        let centre = NSPoint(x: bounds.midX, y: bounds.midY)
+
+        if isPinned {
+            drawSymbol(isHighlightedRow ? "xmark" : "pin.fill", at: centre, size: 11,
+                       colour: isHighlightedRow ? .labelColor : .controlAccentColor)
+        } else if isHighlightedRow || (superview as? HighlightingRowView)?.isHighlightedRow == true {
+            drawSymbol("pin", at: centre, size: 11, colour: .secondaryLabelColor)
+        }
+    }
+}
+
+/// A round button that stays lit while what it started goes on.
+final class DiscButtonView: InPlaceButtonView {
+    private let symbolName: String
+    private let isOn: Bool
+
+    init(symbolName: String, label: String, isOn: Bool, isEnabled: Bool, run: @escaping () -> Void) {
+        self.symbolName = symbolName
+        self.isOn = isOn
+        super.init(label: label, run: run)
+        isEnabledRow = isEnabled
+        setAccessibilityEnabled(isEnabled)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (isOn ? NSColor.controlAccentColor : .quaternaryLabelColor).setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+
+        if isHighlightedRow {
+            Style.hover.setFill()
+            NSBezierPath(ovalIn: bounds).fill()
+        }
+
+        drawSymbol(symbolName, at: NSPoint(x: bounds.midX, y: bounds.midY), size: isOn ? 10 : 12,
+                   colour: isOn ? .white : isEnabledRow ? .labelColor : .tertiaryLabelColor)
     }
 }

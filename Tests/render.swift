@@ -11,6 +11,7 @@ struct Render {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1])
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = NSApplication.shared
+        NSApp.applicationIconImage = NSImage(contentsOfFile: "Resources/icon.png")
 
         screenshot(to: directory.appendingPathComponent("screenshot.png"))
 
@@ -24,6 +25,7 @@ struct Render {
                 menu(scenes(), to: directory.appendingPathComponent("menu-\(name).png"))
                 menu(quickScenes(), to: directory.appendingPathComponent("quick-\(name).png"), pointedAt: true)
                 menu(soundScenes(), to: directory.appendingPathComponent("sound-\(name).png"))
+                menu(testScenes(), to: directory.appendingPathComponent("test-\(name).png"))
                 menu(longNameScenes(), to: directory.appendingPathComponent("long-\(name).png"))
                 menu(longNameScenes(), to: directory.appendingPathComponent("long-pointed-\(name).png"),
                      pointedAt: true)
@@ -122,6 +124,23 @@ struct Render {
         ]
     }
 
+    /// The mic being tried: silent, at a good level, and with the headset's own.
+    static func testScenes() -> [MenuModel] {
+        let silent = LevelFeed()
+        let good = LevelFeed()
+        good.meter.observe(average: -18, peak: -8, at: Date())
+
+        return [
+            playing(48000) { $0.test = silent },
+            playing(48000) { $0.test = good },
+            playing(24000, micInUse: true) {
+                $0.test = good
+                $0.state.quickSwitch()
+                $0.state.currentMicUID = $0.state.override?.mic.uid
+            },
+        ]
+    }
+
     /// The three qualities, a call that explains itself, stuck and reconnecting.
     static func soundScenes() -> [MenuModel] {
         [
@@ -158,17 +177,17 @@ struct Render {
         }
     }
 
-    /// Every mark, without and with the dot, at each quality and without bars.
+    /// Every mark, without and with the dot, from open to closed.
     static func icons(to url: URL) {
-        let qualities: [SoundQuality?] = [nil, .full, .reduced, .call]
+        let steps: [CGFloat] = [1, 0.7, SoundQuality.reduced.openness, 0.2, 0]
         let marks: [GlyphMark] = [.normal, .idle, .paused, .missing]
         let variants = marks.flatMap { mark in [false, true].map { (mark, $0) } }
-        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: 40 * qualities.count + 8,
+        let sheet = Backdrop(frame: NSRect(x: 0, y: 0, width: 40 * steps.count + 8,
                                            height: 26 * variants.count + 8))
 
         for (row, variant) in variants.enumerated() {
-            for (column, quality) in qualities.enumerated() {
-                let image = statusGlyph(variant.0, dotted: variant.1, quality: quality)
+            for (column, openness) in steps.enumerated() {
+                let image = statusGlyph(variant.0, dotted: variant.1, openness: openness)
                 let view = NSImageView(frame: NSRect(x: 8 + column * 40, y: Int(sheet.frame.height) - 30 - row * 26,
                                                      width: 32, height: 22))
                 view.image = image
@@ -289,6 +308,8 @@ struct Render {
                 let view = item.view ?? Separator(frame: NSRect(x: 0, y: 0, width: width, height: height))
                 (view as? QuickSwitchRowView)?.looksPointedAt = pointedAt
                 (view as? QualityRowView)?.looksPointedAt = pointedAt
+                (view as? DeviceRowView)?.looksPointedAt = pointedAt
+                (view as? DeviceRowView)?.pin?.looksPointedAt = pointedAt
                 (view as? FooterRowView)?.looksPointedAt = pointedAt && hoveredButton == nil
 
                 if let index = hoveredButton {

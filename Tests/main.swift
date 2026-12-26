@@ -936,16 +936,90 @@ test("anything else is not an address") {
 // MARK: - Sound strings
 
 test("levels and rates are written per language") {
-    expect(L10n.soundTitle(.full), "Som do fone: Máximo")
+    expect(L10n.soundTitle(.full), "Qualidade: Máxima")
     expect(L10n.kilohertz(48000), "48 kHz")
     expect(L10n.kilohertz(44100), "44,1 kHz")
-    expect(L10n.statusSoundValue(.reduced, 24000, isStuck: true), "Reduzido (24 kHz), preso")
-    expect(L10n.reconnectedNotice(.full, 48000), "Som do fone: Máximo, 48 kHz")
+    expect(L10n.statusSoundValue(.reduced, 24000, isStuck: true), "Reduzida (24 kHz), presa")
+    expect(L10n.reconnectedNotice(.full, 48000), "Qualidade: Máxima, 48 kHz")
 
     L10n.language = .en
-    expect(L10n.soundTitle(.call), "Headset sound: Call")
+    expect(L10n.soundTitle(.call), "Quality: Call")
     expect(L10n.kilohertz(44100), "44.1 kHz")
     L10n.language = .ptBR
+}
+
+// MARK: - Trying the mic
+
+test("hearing yourself needs something worn on the ears") {
+    expect(canHearYourself(on: airPodsOut), true)
+    expect(canHearYourself(on: fifineOut), true)
+    // Headphones in the jack are the built-in output too.
+    expect(canHearYourself(on: Output(uid: "jack", name: "Fones", transport: .builtIn)), true)
+    expect(canHearYourself(on: speakers), false)
+    expect(canHearYourself(on: monitor), false)
+    expect(canHearYourself(on: nil), false)
+}
+
+test("the level fills between silence and full scale") {
+    var meter = LevelMeter()
+    meter.observe(average: -160, peak: -160, at: start)
+    expect(meter.fill, 0)
+    meter.observe(average: -27, peak: -160, at: start)
+    expect(meter.fill, 0.5)
+    meter.observe(average: 3, peak: -160, at: start)
+    expect(meter.fill, 1)
+}
+
+test("each loudness has its verdict") {
+    for (peak, verdict) in [(-60.0, LevelMeter.Verdict.silent), (-30, .low), (-10, .good), (-1, .high)] {
+        var meter = LevelMeter()
+        meter.observe(average: -60, peak: peak, at: start)
+        expect(meter.verdict, verdict)
+    }
+}
+
+test("a gap in the speech does not change the verdict, a long one does") {
+    var meter = LevelMeter()
+    meter.observe(average: -20, peak: -10, at: start)
+    meter.observe(average: -80, peak: -80, at: start + 1.5)
+    expect(meter.verdict, .good)
+    meter.observe(average: -80, peak: -80, at: start + 2.5)
+    expect(meter.verdict, .silent)
+}
+
+// MARK: - Updates
+
+test("only this app's release tags name a version") {
+    expect(releaseVersion(inTag: "plus-v1.2.0"), "1.2.0")
+    expect(releaseVersion(inTag: "plus-v2"), "2")
+
+    // The first of these are the original MicPin's.
+    for tag in ["v1.2.0", "1.2.0", "plus-v", "plus-v1.2.0-beta", "plus-v1..2", "xplus-v1.2", ""] {
+        expect(releaseVersion(inTag: tag), nil)
+    }
+}
+
+test("versions compare number by number") {
+    expect(isVersion("1.2.0", newerThan: "1.1.0"), true)
+    expect(isVersion("1.10.0", newerThan: "1.9.9"), true)
+    expect(isVersion("2.0", newerThan: "1.99.99"), true)
+    expect(isVersion("1.2.1", newerThan: "1.2"), true)
+    expect(isVersion("1.2", newerThan: "1.2.0"), false)
+    expect(isVersion("1.2.0", newerThan: "1.2.0"), false)
+    expect(isVersion("1.1.9", newerThan: "1.2.0"), false)
+}
+
+test("GitHub's answer becomes an update, or nothing certain") {
+    func update(_ json: String, _ current: String) -> Project.Update {
+        Project.update(in: Data(json.utf8), current: current)
+    }
+
+    expect(update(#"{"tag_name": "plus-v1.3.0", "draft": false}"#, "1.2.0"), .available("1.3.0"))
+    expect(update(#"{"tag_name": "plus-v1.2.0"}"#, "1.2.0"), .latest)
+    expect(update(#"{"tag_name": "plus-v1.1.0"}"#, "1.2.0"), .latest)
+    expect(update(#"{"tag_name": "v9.0.0"}"#, "1.2.0"), .unknown)
+    expect(update(#"{"message": "API rate limit exceeded"}"#, "1.2.0"), .unknown)
+    expect(update("", "1.2.0"), .unknown)
 }
 
 // MARK: - Result

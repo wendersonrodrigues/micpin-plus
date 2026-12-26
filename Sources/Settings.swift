@@ -25,6 +25,10 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
     private let warning = NSTextField(wrappingLabelWithString: "")
     private var warningRow: NSView?
     private var keyMonitor: Any?
+    private let updateButton = NSButton()
+    private let updateStatus = NSTextField(labelWithString: "")
+    /// What the last check found; kept while the window lives.
+    private var update: Project.Update?
 
     private static let width: CGFloat = 480
     private static let margin: CGFloat = 20
@@ -56,8 +60,20 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         rows = micRows(state.lists, mics: state.mics)
         table.reloadData()
 
-        let visible = min(max(rows.count, 1), Self.visibleRows)
+        var visible = min(max(rows.count, 1), Self.visibleRows)
         tableHeight?.constant = CGFloat(visible) * Self.rowHeight
+
+        // On a small screen the list scrolls rather than the window running off it.
+        if let content = window.contentView, let screen = window.screen ?? NSScreen.main {
+            let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content.fittingSize))
+            let excess = frame.height - screen.visibleFrame.height
+
+            if excess > 0 {
+                visible = max(min(visible, 2), visible - Int((excess / Self.rowHeight).rounded(.up)))
+                tableHeight?.constant = CGFloat(visible) * Self.rowHeight
+            }
+        }
+
         fit()
     }
 
@@ -110,7 +126,9 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
         let mics = card([micTable()])
 
+        let about = aboutCard()
         let sections: [NSView] = [
+            about,
             sectionHeader(L10n.general), general,
             sectionHeader(L10n.headsetSound), sound,
             sectionHeader(L10n.quickSwitchSection), shortcut,
@@ -120,6 +138,7 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
+        stack.setCustomSpacing(16, after: about)
         stack.setCustomSpacing(16, after: general)
         stack.setCustomSpacing(16, after: sound)
         stack.setCustomSpacing(16, after: shortcut)
@@ -128,6 +147,126 @@ final class SettingsController: NSObject, NSTableViewDataSource, NSTableViewDele
 
         window.contentView = stack
         reload()
+    }
+
+    // MARK: About
+
+    private func aboutCard() -> NSView {
+        let icon = NSImageView()
+        icon.image = NSApp.applicationIconImage
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityElement(false)
+
+        let name = NSTextField(labelWithString: "MicPin+")
+        name.font = .systemFont(ofSize: 17, weight: .semibold)
+
+        let version = NSTextField(labelWithString: L10n.version(Project.version))
+        version.textColor = .secondaryLabelColor
+        version.isSelectable = true
+
+        updateStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+
+        let texts = NSStackView(views: [name, version, updateStatus])
+        texts.orientation = .vertical
+        texts.alignment = .leading
+        texts.spacing = 2
+
+        updateButton.bezelStyle = .rounded
+        updateButton.target = self
+        updateButton.action = #selector(updateClicked)
+        showUpdate()
+
+        let header = NSView()
+
+        for view in [icon, texts, updateButton] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(view)
+            view.centerYAnchor.constraint(equalTo: header.centerYAnchor).isActive = true
+        }
+
+        NSLayoutConstraint.activate([
+            header.heightAnchor.constraint(equalToConstant: 84),
+            // The drawing leaves its own margin inside the image.
+            icon.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 6),
+            icon.widthAnchor.constraint(equalToConstant: 72),
+            icon.heightAnchor.constraint(equalToConstant: 72),
+            texts.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            texts.trailingAnchor.constraint(lessThanOrEqualTo: updateButton.leadingAnchor, constant: -8),
+            updateButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
+        ])
+
+        let license = NSTextField(labelWithString: "MIT")
+        license.textColor = .secondaryLabelColor
+        let licenseControls = NSStackView(views: [license, link(L10n.licenseLabel, #selector(licenseClicked))])
+        licenseControls.spacing = 8
+
+        return card([
+            header,
+            row(L10n.projectLabel, link(L10n.projectLabel, #selector(projectClicked))),
+            row(L10n.licenseLabel, licenseControls),
+        ])
+    }
+
+    /// A small button that leads to a page; the label is for VoiceOver.
+    private func link(_ label: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: L10n.visit, target: self, action: action)
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        button.setAccessibilityLabel("\(L10n.visit): \(label)")
+
+        return button
+    }
+
+    private func showUpdate() {
+        updateButton.isEnabled = true
+        updateButton.title = L10n.checkForUpdates
+        updateButton.keyEquivalent = ""
+        updateStatus.textColor = .secondaryLabelColor
+        updateStatus.isHidden = update == nil
+
+        switch update {
+        case .latest:
+            updateStatus.stringValue = L10n.isUpToDate
+        case .available(let version):
+            updateStatus.stringValue = L10n.isAvailable(version)
+            updateStatus.textColor = .controlAccentColor
+            updateButton.title = L10n.download
+            updateButton.keyEquivalent = "\r"
+        case .unknown:
+            updateStatus.stringValue = L10n.checkFailed
+        case nil:
+            break
+        }
+    }
+
+    // Downloading and replacing the app is left to the user, on the release page.
+    @objc private func updateClicked() {
+        if case .available = update {
+            NSWorkspace.shared.open(Project.latestRelease)
+            return
+        }
+
+        updateButton.isEnabled = false
+        updateButton.title = L10n.checking
+
+        Project.checkForUpdate { [weak self] in
+            self?.update = $0
+            self?.showUpdate()
+            self?.announceUpdate()
+        }
+    }
+
+    private func announceUpdate() {
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: updateStatus.stringValue])
+    }
+
+    @objc private func projectClicked() {
+        NSWorkspace.shared.open(Project.home)
+    }
+
+    @objc private func licenseClicked() {
+        NSWorkspace.shared.open(Project.license)
     }
 
     private func soundCard() -> NSView {

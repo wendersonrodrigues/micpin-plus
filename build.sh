@@ -51,6 +51,7 @@ compile() {
         -O \
         -target "$1-apple-macos13.0" \
         -framework AppKit \
+        -framework AVFoundation \
         -framework Carbon \
         -framework CoreAudio \
         -framework IOBluetooth \

@@ -47,6 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let link = HeadsetLink()
     private var soundReport: DispatchWorkItem?
 
+    private var isMenuOpen = false
+    private var shownInMenu: [String] = []
+    private var turn: Turn?
+    private var test: MicTest?
+    private var levels = LevelFeed()
+    private var startsTestOnOpen = false
+
+    private var openness: CGFloat = 1
+    private var wantedOpenness: CGFloat = 1
+    private var waveTimer: Timer?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
@@ -142,6 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+        turn = nil
+        stopTest()
         DispatchQueue.main.async { [weak self] in self?.statusItem.menu = nil }
     }
 
@@ -156,7 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
+        if isMenuOpen, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            turn = Turn(start: Date(), isBack: state.override == nil)
+        }
+
         apply(state)
+        refreshMenu()
     }
 
     @discardableResult
@@ -317,9 +336,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshSound(_ state: State, _ devices: [AudioDevice]) {
         let sound = Audio.sound(of: state.output, among: devices)
-        statusItem.button?.image = statusImage(state, sound: sound,
-                                               showsQuality: Prefs.showsQualityInMenuBar)
+        showIcon(state, sound)
         watchStuck(state, sound)
+        followTest(state)
+        refreshMenu()
+    }
+
+    // The wave opens and closes instead of jumping, except at launch.
+    private func showIcon(_ state: State, _ sound: Sound?) {
+        let wanted = statusOpenness(state, sound: sound, showsQuality: Prefs.showsQualityInMenuBar)
+        let isFirst = statusItem.button?.image == nil
+
+        if isFirst || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            openness = wanted
+        }
+
+        wantedOpenness = wanted
+        drawIcon(state)
+        statusItem.button?.setAccessibilityLabel(statusLabel(state, sound: sound))
+
+        guard openness != wanted, waveTimer == nil else {
+            return
+        }
+
+        let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+
+            self.openness += (self.wantedOpenness - self.openness) * 0.3
+
+            if abs(self.wantedOpenness - self.openness) < 0.02 {
+                self.openness = self.wantedOpenness
+                timer.invalidate()
+                self.waveTimer = nil
+            }
+
+            self.drawIcon(State.current(Audio.inputDevices()))
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        waveTimer = timer
+    }
+
+    private func drawIcon(_ state: State) {
+        statusItem.button?.image = statusImage(state, openness: openness)
     }
 
     private func watchStuck(_ state: State, _ sound: Sound?) {
@@ -412,6 +473,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notice.show(text, below: statusItem.button, for: Notice.long)
     }
 
+    // MARK: Trying the mic
+
+    private func toggleTest() {
+        guard test == nil else {
+            stopTest()
+            refreshMenu()
+            return
+        }
+
+        if MicTest.isAllowed {
+            startTest()
+            return
+        }
+
+        // Neither the question nor the answer can be read under an open menu.
+        menu.cancelTracking()
+
+        guard MicTest.isUndecided else {
+            tellResult(L10n.microphoneDeniedNotice)
+            return
+        }
+
+        MicTest.requestPermission { [weak self] isAllowed in
+            guard isAllowed else {
+                self?.tellResult(L10n.microphoneDeniedNotice)
+                return
+            }
+
+            // Back to where the click was, now with the test on.
+            afterThisEvent {
+                self?.startsTestOnOpen = true
+                self?.statusItem.menu = self?.menu
+                self?.statusItem.button?.performClick(nil)
+            }
+        }
+    }
+
+    private func startTest() {
+        let state = State.current(Audio.inputDevices())
+
+        guard let mic = state.currentMic, let output = state.output, canHearYourself(on: output) else {
+            return
+        }
+
+        levels = LevelFeed()
+        test = MicTest(micUID: mic.uid, outputUID: output.uid, feed: levels) { [weak self] in
+            self?.testFailed()
+        }
+
+        if test == nil {
+            testFailed()
+        } else {
+            refreshMenu()
+        }
+    }
+
+    private func stopTest() {
+        test?.stop()
+        test = nil
+    }
+
+    private func testFailed() {
+        stopTest()
+        menu.cancelTracking()
+        tellResult(L10n.tryFailedNotice)
+    }
+
+    /// Another mic is tried in its turn; another output ends the test, since it
+    /// could be a loudspeaker.
+    private func followTest(_ state: State) {
+        guard let running = test else {
+            return
+        }
+
+        if state.output?.uid != running.outputUID {
+            stopTest()
+        } else if let mic = state.currentMic, mic.uid != running.micUID {
+            stopTest()
+            startTest()
+        }
+    }
+
     // MARK: Once settled
 
     // Waits for things to be quiet and looks again, so a change that is undone
@@ -490,21 +633,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Menu
 
     func menuWillOpen(_ menu: NSMenu) {
-        menu.removeAllItems()
+        isMenuOpen = true
 
+        if startsTestOnOpen {
+            startsTestOnOpen = false
+            startTest()
+        }
+
+        fill(menu, with: menuModel())
+    }
+
+    private func menuModel() -> MenuModel {
         let devices = Audio.inputDevices()
         let state = State.current(devices)
         let current = devices.first { $0.uid == state.currentMic?.uid }
         let sound = Audio.sound(of: state.output, among: devices)
         let isStuck = stuck.isStuck && sound.map { isSoundStuck(state, $0) } == true
-        let model = MenuModel(state: state, devices: devices,
-                              isOriginalRunning: !BundleID.running(BundleID.original).isEmpty,
-                              shortcut: isShortcutTaken ? nil : Prefs.hotKey?.display,
-                              volume: current.flatMap { Audio.inputVolume($0.id) },
-                              sound: sound, isStuck: isStuck, reconnects: Prefs.reconnects,
-                              isReconnecting: isReconnecting)
 
+        return MenuModel(state: state, devices: devices,
+                         isOriginalRunning: !BundleID.running(BundleID.original).isEmpty,
+                         shortcut: isShortcutTaken ? nil : Prefs.hotKey?.display,
+                         volume: current.flatMap { Audio.inputVolume($0.id) },
+                         sound: sound, isStuck: isStuck, reconnects: Prefs.reconnects,
+                         isReconnecting: isReconnecting, test: test == nil ? nil : levels, turn: turn)
+    }
+
+    private func fill(_ menu: NSMenu, with model: MenuModel) {
+        shownInMenu = model.signature
+        menu.removeAllItems()
         menuItems(model, menuActions()).forEach(menu.addItem)
+    }
+
+    /// Redoes an open menu when what it shows is no longer so.
+    private func refreshMenu(always: Bool = false) {
+        guard isMenuOpen else {
+            return
+        }
+
+        let model = menuModel()
+
+        if always || model.signature != shownInMenu {
+            fill(menu, with: model)
+        }
     }
 
     // NSMenu moves the keyboard highlight without redrawing custom views.
@@ -535,11 +705,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             deleteRule: { [weak self] output in
                 self?.change { $0.rules = removingRules(for: output, from: $0.rules) }
             },
+            toggleTest: { [weak self] in
+                self?.toggleTest()
+            },
             quitOriginal: {
                 BundleID.running(BundleID.original).forEach { $0.terminate() }
             },
             setEnabled: { [weak self] isOn in
                 self?.change { $0.isPaused = !isOn }
+                // Once the switch has finished sliding.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.refreshMenu(always: true) }
             },
             openSettings: { [weak self] in
                 self?.openSettings()

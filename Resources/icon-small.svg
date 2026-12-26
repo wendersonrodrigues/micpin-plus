@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- icon.svg for 16 and 32 pixels, where nine bars would blur together -->
+  <defs>
+    <linearGradient id="tile" gradientUnits="userSpaceOnUse" x1="250" y1="100" x2="774" y2="924"><stop offset="0" stop-color="#6A5BF2"/><stop offset="0.55" stop-color="#4A33C4"/><stop offset="1" stop-color="#2B1A78"/></linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="512" y1="100" x2="512" y2="924"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/><stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0.06"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.14"/></linearGradient>
+  </defs>
+  <!-- Tile: 824 pt on Apple's 1024 grid -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <rect x="104" y="104" width="816" height="816" rx="182" fill="none" stroke="url(#edge)" stroke-width="8"/>
+  <g fill="#FFFFFF">
+    <rect x="271.7" y="466.3" width="60.1" height="115.3" rx="30.0"/>
+    <rect x="376.8" y="322.2" width="60.1" height="403.7" rx="30.0"/>
+    <rect x="482.0" y="437.5" width="60.1" height="173.0" rx="30.0"/>
+    <rect x="587.1" y="322.2" width="60.1" height="403.7" rx="30.0"/>
+    <rect x="692.2" y="466.3" width="60.1" height="115.3" rx="30.0"/>
+  </g>
+  <path d="M682 284H794M738 228V340" fill="none" stroke="#FFB52E" stroke-width="44" stroke-linecap="round"/>
+</svg>
